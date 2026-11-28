@@ -594,17 +594,7 @@ actor ContentService: ContentServiceProtocol {
             }
             return try await yatteeServerAPI(for: instance).videoWithStreamsAndCaptionsAndStoryboards(id: id, instance: instance)
         case .piped:
-            // Piped fallback - make separate calls (no storyboard support)
-            let pipedAPI = await pipedAPI(for: instance)
-            async let videoTask = pipedAPI.video(id: id, instance: instance)
-            async let streamsTask = pipedAPI.streams(videoID: id, instance: instance)
-            async let captionsTask = pipedAPI.captions(videoID: id, instance: instance)
-
-            let video = try await videoTask
-            let streams = try await streamsTask
-            let captions = try await captionsTask
-            return (video, streams, captions, [])
-
+            return try await pipedAPI(for: instance).playbackDetails(id: id, instance: instance)
         case .peertube:
             // PeerTube fallback - make separate calls (no storyboard support)
             let peerTubeAPI = await peerTubeAPI(for: instance)

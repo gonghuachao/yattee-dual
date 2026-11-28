@@ -133,6 +133,7 @@ struct SubtitleSettings: Codable, Hashable, Sendable {
         options["sub-bold"] = isBold ? "yes" : "no"
         options["sub-italic"] = isItalic ? "yes" : "no"
 
+        // TODO: Add independent secondary delay/style controls if needed.
         // Position
         options["sub-margin-y"] = String(bottomMargin)
 

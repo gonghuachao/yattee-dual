@@ -87,7 +87,7 @@ struct LinkActionParser {
         if url.host?.lowercased() == XCallback.host {
             return XCallback.actionURL(from: url).flatMap(parse)
         }
-        guard url.scheme?.lowercased() == "yattee",
+        guard URLRouter.isAppScheme(url.scheme),
               let host = url.host?.lowercased(), Self.hosts.contains(host) else {
             return nil
         }
@@ -158,7 +158,7 @@ struct LinkActionParser {
     /// Links actions may act on: web links and yattee:// screen links.
     static func isAllowedTarget(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return ["http", "https", "yattee"].contains(scheme)
+        return ["http", "https"].contains(scheme) || URLRouter.isAppScheme(scheme)
     }
 
     /// Splits the query on `&`, but keeps an unencoded `url=` value whole:

@@ -57,7 +57,26 @@ final class PlayerService {
     private var originalStreams: [Stream] = []
 
     /// Available captions for the current video.
-    private(set) var availableCaptions: [Caption] = []
+    private(set) var availableCaptions: [Caption] = [] {
+        didSet {
+            if oldValue != availableCaptions, dualCaptionsReady, usesDualSubtitles {
+                applySubtitlePreferences()
+            }
+        }
+    }
+    private var captionVideoID: VideoID?
+    private var dualCaptionsReady = false
+    private(set) var secondaryCaption: Caption?
+
+    var usesDualSubtitles: Bool {
+        guard let video = state.currentVideo, video.id.source == .global(provider: ContentSource.youtubeProvider),
+              state.currentStream?.url.isFileURL == false, currentBackend is MPVBackend else { return false }
+        return settingsManager?.dualSubtitlePreferences.enabled == true
+    }
+
+    var secondaryCaptionOptions: [Caption] {
+        DualSubtitlePreferences.secondaryOptions(in: availableCaptions, primary: currentCaption)
+    }
 
     /// Currently loaded caption.
     private(set) var currentCaption: Caption?
@@ -82,7 +101,7 @@ final class PlayerService {
 
     /// The embedded subtitle track mpv currently shows, if any.
     var selectedEmbeddedSubtitleTrackID: Int? {
-        embeddedSubtitleTracks.first(where: \.isSelected)?.trackID
+        embeddedSubtitleTracks.first { $0.isSelected && $0.selectionIndex != 1 }?.trackID
     }
 
     /// The video track mpv currently plays. Used to label local-file streams,
@@ -286,6 +305,8 @@ final class PlayerService {
 
         // This load is the playback from here on
         playbackGeneration += 1
+        let generation = playbackGeneration
+        dualCaptionsReady = false
 
         // Reset flag for the new video
         videoEndedNaturally = false
@@ -318,7 +339,11 @@ final class PlayerService {
         // Clear caption state from previous video
         // (will be set later if this video has captions)
         currentCaption = nil
-        availableCaptions = []
+        secondaryCaption = nil
+        if captionVideoID != video.id || stream == nil {
+            availableCaptions = []
+        }
+        captionVideoID = video.id
 
         // Mark that we're loading this video - time updates will be ignored until loading completes
         loadingVideoID = video.id
@@ -384,6 +409,7 @@ final class PlayerService {
                 // Check for cancellation after network fetch
                 try Task.checkCancellation()
 
+                guard generation == playbackGeneration else { return }
                 self.availableStreams = streams
                 self.availableCaptions = captions
 
@@ -506,6 +532,9 @@ final class PlayerService {
 
             // Check for cancellation after stream load completes
             try Task.checkCancellation()
+            guard generation == playbackGeneration else { return }
+            dualCaptionsReady = true
+            if usesDualSubtitles { applySubtitlePreferences() }
 
             if seekTime > 0 {
                 await backend.seek(to: seekTime, showLoading: false)
@@ -597,7 +626,7 @@ final class PlayerService {
             }
 
             // Load preferred subtitle if one was selected earlier (for MPV backend)
-            if let caption = currentCaption, let mpvBackend = backend as? MPVBackend {
+            if !usesDualSubtitles, generation == playbackGeneration, let caption = currentCaption, let mpvBackend = backend as? MPVBackend {
                 mpvBackend.loadCaption(caption)
                 LoggingService.shared.logPlayer("Auto-loaded preferred subtitle: \(caption.displayName)")
             }
@@ -752,6 +781,9 @@ final class PlayerService {
         state.clearHistory()
         availableStreams = []
         originalStreams = []
+        dualCaptionsReady = false
+        secondaryCaption = nil
+        captionVideoID = nil
         availableCaptions = []
         folderFilesCache.removeAll()
         downloadedSubtitlesCache.removeAll()
@@ -928,7 +960,7 @@ final class PlayerService {
                 // Set available captions and auto-select preferred
                 if !captions.isEmpty {
                     self.availableCaptions = captions
-                    if let preferred = settingsManager?.preferredSubtitlesLanguage,
+                    if !usesDualSubtitles, let preferred = settingsManager?.preferredSubtitlesLanguage,
                        let match = captions.first(where: { $0.baseLanguageCode == preferred || $0.languageCode.hasPrefix(preferred) }) {
                         loadCaption(match)
                     }
@@ -992,11 +1024,12 @@ final class PlayerService {
                 audioStream = nil
             }
             await play(video: queuedVideo.video, stream: stream, audioStream: audioStream, startTime: 0)
+            guard !Task.isCancelled, state.currentVideo?.id == queuedVideo.video.id else { return }
             // Load captions if available
             if !queuedVideo.captions.isEmpty {
                 self.availableCaptions = queuedVideo.captions
                 // Auto-select preferred language
-                if let preferred = settingsManager?.preferredSubtitlesLanguage,
+                if !usesDualSubtitles, let preferred = settingsManager?.preferredSubtitlesLanguage,
                    let match = queuedVideo.captions.first(where: { $0.baseLanguageCode == preferred || $0.languageCode.hasPrefix(preferred) }) {
                     loadCaption(match)
                 }
@@ -1039,7 +1072,7 @@ final class PlayerService {
                 // Set available captions and auto-select preferred
                 if !captions.isEmpty {
                     self.availableCaptions = captions
-                    if let preferred = settingsManager?.preferredSubtitlesLanguage,
+                    if !usesDualSubtitles, let preferred = settingsManager?.preferredSubtitlesLanguage,
                        let match = captions.first(where: { $0.baseLanguageCode == preferred || $0.languageCode.hasPrefix(preferred) }) {
                         loadCaption(match)
                     }
@@ -1247,7 +1280,7 @@ final class PlayerService {
                 self.availableCaptions = captions
 
                 // Auto-select based on preferred language setting
-                if let preferred = settingsManager?.preferredSubtitlesLanguage,
+                if !usesDualSubtitles, let preferred = settingsManager?.preferredSubtitlesLanguage,
                    let match = captions.first(where: { $0.baseLanguageCode == preferred || $0.languageCode.hasPrefix(preferred) }) {
                     LoggingService.shared.logPlayer("Auto-selecting caption: \(match.displayName)")
                     loadCaption(match)
@@ -1455,6 +1488,15 @@ final class PlayerService {
             return
         }
 
+        if usesDualSubtitles {
+            desiredEmbeddedSubtitleTrackID = nil
+            currentCaption = caption
+            if let secondaryCaption, !secondaryCaptionOptions.contains(secondaryCaption) {
+                self.secondaryCaption = nil
+            }
+            applyCurrentSubtitlePair()
+            return
+        }
         mpvBackend.loadCaption(caption)
         currentCaption = caption
         // An explicit external pick (or Off) overrides any embedded-subtitle intent
@@ -1465,6 +1507,40 @@ final class PlayerService {
         } else {
             LoggingService.shared.logPlayer("Disabled subtitles")
         }
+    }
+
+    func applySubtitlePreferences() {
+        guard dualCaptionsReady, let mpv = currentBackend as? MPVBackend,
+              let settingsManager else { return }
+        if usesDualSubtitles {
+            let preferences = settingsManager.dualSubtitlePreferences
+            desiredEmbeddedSubtitleTrackID = nil
+            currentCaption = DualSubtitlePreferences.match(preferences.primaryLanguage, in: availableCaptions)
+            secondaryCaption = DualSubtitlePreferences.match(preferences.secondaryLanguage, in: secondaryCaptionOptions)
+            applyCurrentSubtitlePair()
+        } else {
+            mpv.disableSecondarySubtitles()
+            secondaryCaption = nil
+            if state.currentVideo?.id.source == .global(provider: ContentSource.youtubeProvider),
+               state.currentStream?.url.isFileURL == false {
+                let caption = settingsManager.preferredSubtitlesLanguage.flatMap {
+                    DualSubtitlePreferences.match($0, in: availableCaptions)
+                }
+                loadCaption(caption)
+            }
+        }
+    }
+
+    func selectSecondaryCaption(_ caption: Caption?) {
+        guard usesDualSubtitles, caption.map(secondaryCaptionOptions.contains) ?? true else { return }
+        secondaryCaption = caption
+        applyCurrentSubtitlePair()
+    }
+
+    private func applyCurrentSubtitlePair() {
+        guard dualCaptionsReady, usesDualSubtitles, let mpv = currentBackend as? MPVBackend else { return }
+        mpv.applySubtitlePair(primary: currentCaption, secondary: secondaryCaption,
+                              embeddedPrimary: desiredEmbeddedSubtitleTrackID, tracks: embeddedTracks)
     }
 
     /// Selects an embedded audio track by mpv track id (live, no reload).
@@ -1484,6 +1560,10 @@ final class PlayerService {
 
         desiredEmbeddedSubtitleTrackID = trackID
         currentCaption = nil
+        if usesDualSubtitles {
+            applyCurrentSubtitlePair()
+            return
+        }
         mpvBackend.selectEmbeddedSubtitleTrack(trackID)
         LoggingService.shared.logPlayer("Selected embedded subtitle track \(trackID.map(String.init) ?? "off")")
     }
@@ -1522,7 +1602,7 @@ final class PlayerService {
 
         // External captions win: the preferred-caption flow sets currentCaption
         // before mpv reports any tracks.
-        if desiredEmbeddedSubtitleTrackID == nil,
+        if !usesDualSubtitles, desiredEmbeddedSubtitleTrackID == nil,
            currentCaption == nil,
            let match = embeddedSubtitleTracks.first(where: { !$0.isForced && $0.matchesLanguage(settingsManager?.preferredSubtitlesLanguage) }),
            !match.isSelected {
@@ -3128,8 +3208,18 @@ extension PlayerService: PlayerBackendDelegate {
     }
 
     func backend(_ backend: any PlayerBackend, didUpdateTracks tracks: [MPVTrack]) {
+        guard currentBackend === backend else { return }
         embeddedTracks = tracks
         reapplyOrAutoSelectEmbeddedTracks()
+        applyCurrentSubtitlePair()
+    }
+
+    func backend(_ backend: any PlayerBackend, didFailToLoadCaption url: URL) {
+        guard currentBackend === backend, usesDualSubtitles else { return }
+        if currentCaption?.url.absoluteURL == url { currentCaption = nil }
+        if secondaryCaption?.url.absoluteURL == url { secondaryCaption = nil }
+        LoggingService.shared.warning("Could not load selected subtitle", category: .player)
+        applyCurrentSubtitlePair()
     }
 
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?) {

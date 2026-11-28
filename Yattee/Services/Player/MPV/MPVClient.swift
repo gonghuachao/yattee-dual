@@ -99,6 +99,7 @@ protocol MPVClientDelegate: AnyObject {
     func mpvClient(_ client: MPVClient, didReceiveEvent event: mpv_event_id)
     func mpvClient(_ client: MPVClient, didUpdateCacheState cacheState: MPVCacheState)
     func mpvClient(_ client: MPVClient, didUpdateTrackList tracks: [MPVTrack])
+    func mpvClient(_ client: MPVClient, didFailSubtitleRequest id: UInt64)
     func mpvClientDidEndFile(_ client: MPVClient, reason: MPVEndFileReason, errorCode: Int32, errorString: String?)
 }
 
@@ -669,6 +670,7 @@ final class MPVClient: @unchecked Sendable {
         observeProperty("track-list", format: MPV_FORMAT_NONE)
         observeProperty("aid", format: MPV_FORMAT_STRING)
         observeProperty("sid", format: MPV_FORMAT_STRING)
+        observeProperty("secondary-sid", format: MPV_FORMAT_STRING)
     }
 
     // MARK: - Playback Control
@@ -826,6 +828,14 @@ final class MPVClient: @unchecked Sendable {
     /// Select a subtitle track by mpv track id (embedded or external). nil disables subtitles.
     func setSubtitleTrack(_ trackID: Int?) {
         setProperty("sid", trackID.map(String.init) ?? "no")
+    }
+
+    func setSecondarySubtitleTrack(_ trackID: Int?) {
+        setProperty("secondary-sid", trackID.map(String.init) ?? "no")
+    }
+
+    func disableSecondarySubtitles() {
+        setSecondarySubtitleTrack(nil)
     }
 
     /// Schedule a coalesced fetch of `track-list`, delivered via
@@ -1399,7 +1409,7 @@ final class MPVClient: @unchecked Sendable {
     /// Send a command to MPV asynchronously using mpv_command_async.
     /// This returns immediately and doesn't block the mpvQueue during execution.
     /// Use this for commands that may take time (e.g., loading remote subtitles).
-    func commandAsync(_ args: [String]) {
+    func commandAsync(_ args: [String], requestID: UInt64 = 0) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv, !self.isDestroyed else { return }
 
@@ -1414,8 +1424,10 @@ final class MPVClient: @unchecked Sendable {
                 var constPtrs = buffer.map { UnsafePointer($0) }
                 // Use @discardableResult pattern - result type is Void so we can just call it
                 constPtrs.withUnsafeMutableBufferPointer { constBuffer in
-                    // reply_userdata 0 means we don't care about the result
-                    _ = mpv_command_async(mpv, 0, constBuffer.baseAddress)
+                    let status = mpv_command_async(mpv, requestID, constBuffer.baseAddress)
+                    if status < 0, requestID != 0 {
+                        self.delegate?.mpvClient(self, didFailSubtitleRequest: requestID)
+                    }
                 }
             }
 
@@ -1520,6 +1532,10 @@ final class MPVClient: @unchecked Sendable {
         let eventId = event.event_id
 
         switch eventId {
+        case MPV_EVENT_COMMAND_REPLY:
+            if event.error < 0, event.reply_userdata != 0 {
+                delegate?.mpvClient(self, didFailSubtitleRequest: event.reply_userdata)
+            }
         case MPV_EVENT_PROPERTY_CHANGE:
             if let data = event.data {
                 let property = data.assumingMemoryBound(to: mpv_event_property.self).pointee
@@ -1585,7 +1601,7 @@ final class MPVClient: @unchecked Sendable {
 
         // Any change to the track roster or selection funnels into one
         // coalesced track-list refresh; the raw property values are unused.
-        if name == "track-list" || name == "aid" || name == "sid" {
+        if name == "track-list" || name == "aid" || name == "sid" || name == "secondary-sid" {
             scheduleTrackListRefresh()
             return
         }

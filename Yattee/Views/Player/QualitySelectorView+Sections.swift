@@ -908,6 +908,32 @@ extension QualitySelectorView {
 
     @ViewBuilder
     var subtitlesSectionContent: some View {
+        if let player = appEnvironment?.playerService, player.usesDualSubtitles {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("settings.subtitles.dual.primary").font(.headline)
+                primarySubtitleRows
+                Text("settings.subtitles.dual.secondary").font(.headline)
+                if player.secondaryCaptionOptions.isEmpty {
+                    Text("stream.subtitles.dual.unavailable").foregroundStyle(.secondary)
+                } else {
+                    CaptionRowView(caption: nil, isSelected: player.secondaryCaption == nil, isPreferred: false) {
+                        player.selectSecondaryCaption(nil)
+                    }
+                    ForEach(player.secondaryCaptionOptions) { caption in
+                        CaptionRowView(caption: caption, isSelected: caption == player.secondaryCaption,
+                                       isPreferred: false) {
+                            player.selectSecondaryCaption(caption)
+                        }
+                    }
+                }
+            }
+        } else {
+            primarySubtitleRows
+        }
+    }
+
+    @ViewBuilder
+    private var primarySubtitleRows: some View {
         #if os(tvOS)
         VStack(spacing: 8) {
             CaptionRowView(
@@ -1036,7 +1062,7 @@ extension QualitySelectorView {
 
     private func isCaptionPreferred(_ caption: Caption) -> Bool {
         guard let preferred = preferredSubtitlesLanguage else { return false }
-        return caption.baseLanguageCode == preferred || caption.languageCode.hasPrefix(preferred)
+        return DualSubtitlePreferences.languageKey(caption.languageCode) == DualSubtitlePreferences.languageKey(preferred)
     }
 
     private func handleCaptionTap(_ caption: Caption?) {

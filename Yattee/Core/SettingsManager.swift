@@ -43,6 +43,7 @@ final class SettingsManager {
     var _backgroundPlaybackEnabled: Bool?
     var _preferredAudioLanguage: String?
     var _preferredSubtitlesLanguage: String?
+    var _dualSubtitlePreferences: DualSubtitlePreferences?
     var _playerVolume: Float?
     var _resumeAction: ResumeAction?
     var _tvOSMenuButtonClosesVideo: Bool?

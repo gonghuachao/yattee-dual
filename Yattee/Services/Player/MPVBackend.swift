@@ -85,6 +85,8 @@ final class MPVBackend: PlayerBackend {
 
     private var currentStream: Stream?
     private var currentCaption: Caption?
+    private var captionRequests: [String: UInt64] = [:]
+    private var nextCaptionRequest: UInt64 = 1
 
     // Retry mechanism: 4 attempts with increasing timeouts and delays
     // Attempt 1: 3s timeout, 1s delay | Attempt 2: 3s timeout, 3s delay
@@ -488,6 +490,8 @@ final class MPVBackend: PlayerBackend {
         // With EDL, both streams load atomically so no waiting needed
         isWaitingForExternalAudio = audioStream != nil && !useEDL
 
+        captionRequests.removeAll()
+        mpvClient?.disableSecondarySubtitles()
         // Clear any subtitles from previous video
         currentCaption = nil
         mpvClient?.removeAllSubtitlesAsync()
@@ -900,6 +904,40 @@ final class MPVBackend: PlayerBackend {
     func selectEmbeddedSubtitleTrack(_ trackID: Int?) {
         currentCaption = nil
         mpvClient?.setSubtitleTrack(trackID)
+    }
+
+    /// Resolve backend caption URLs to per-file mpv IDs as asynchronous sub-adds arrive.
+    func applySubtitlePair(primary: Caption?, secondary: Caption?, embeddedPrimary: Int?, tracks: [MPVTrack]) {
+        guard let mpvClient else { return }
+        func trackID(for caption: Caption?) -> Int? {
+            guard let caption else { return nil }
+            let filename = caption.url.absoluteString
+            if let track = tracks.first(where: { $0.type == .sub && $0.externalFilename == filename }) {
+                captionRequests.removeValue(forKey: filename)
+                return track.trackID
+            }
+            if captionRequests[filename] == nil {
+                let request = nextCaptionRequest
+                nextCaptionRequest += 1
+                captionRequests[filename] = request
+                mpvClient.commandAsync(["sub-add", filename, "auto", caption.label, caption.languageCode], requestID: request)
+            }
+            return nil
+        }
+
+        let bottom = embeddedPrimary ?? trackID(for: primary)
+        let top = trackID(for: secondary)
+        let selected = tracks.filter { $0.type == .sub && $0.isSelected }
+        let currentBottom = selected.first { $0.selectionIndex != 1 }?.trackID
+        let currentTop = selected.first { $0.selectionIndex == 1 }?.trackID
+        // Release occupied slots before moving a track between them.
+        if currentTop != top { mpvClient.disableSecondarySubtitles() }
+        if currentBottom != bottom { mpvClient.setSubtitleTrack(bottom) }
+        if let top, currentTop != top { mpvClient.setSecondarySubtitleTrack(top) }
+    }
+
+    func disableSecondarySubtitles() {
+        mpvClient?.disableSecondarySubtitles()
     }
 
     /// Update subtitle appearance settings on the active MPV instance.
@@ -1613,9 +1651,20 @@ extension MPVBackend: MPVClientDelegate {
         // Cache state is used for buffer display on seek bar - no action needed here
     }
 
+    nonisolated func mpvClient(_ client: MPVClient, didFailSubtitleRequest id: UInt64) {
+        Task { @MainActor [weak self] in
+            guard let self, client === self.mpvClient,
+                  let filename = self.captionRequests.first(where: { $0.value == id })?.key,
+                  let url = URL(string: filename) else { return }
+            self.captionRequests.removeValue(forKey: filename)
+            self.delegate?.backend(self, didFailToLoadCaption: url)
+        }
+    }
+
     nonisolated func mpvClient(_ client: MPVClient, didUpdateTrackList tracks: [MPVTrack]) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            guard client === self.mpvClient else { return }
             self.delegate?.backend(self, didUpdateTracks: tracks)
         }
     }

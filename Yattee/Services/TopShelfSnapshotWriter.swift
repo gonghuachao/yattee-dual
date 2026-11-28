@@ -143,7 +143,7 @@ private extension TopShelfSnapshotWriter {
     static func deepLinkURL(for videoID: VideoID) -> String? {
         switch videoID.source {
         case .global:
-            return "yattee://video/\(videoID.videoID)"
+            return "yattee-dual://video/\(videoID.videoID)"
         case .federated(_, let instance):
             var components = URLComponents()
             components.scheme = "yattee"
@@ -169,7 +169,7 @@ private extension TopShelfSnapshotWriter {
         switch sourceRawValue {
         case "global":
             // Only YouTube survives the round-trip; other global providers fall through.
-            return "yattee://video/\(videoID)"
+            return "yattee-dual://video/\(videoID)"
         case "federated":
             guard globalProvider == "peertube",
                   let urlStr = instanceURLString,

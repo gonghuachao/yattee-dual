@@ -32,7 +32,7 @@ struct XCallback: Equatable {
 
     /// Callbacks of an x-callback-url request, or nil for any other URL.
     init?(_ url: URL) {
-        guard url.scheme?.lowercased() == "yattee", url.host?.lowercased() == Self.host else { return nil }
+        guard URLRouter.isAppScheme(url.scheme), url.host?.lowercased() == Self.host else { return nil }
         let query = LinkActionParser.queryParameters(of: url)
         success = query["x-success"].flatMap(Self.callbackURL)
         error = query["x-error"].flatMap(Self.callbackURL)

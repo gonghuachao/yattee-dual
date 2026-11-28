@@ -13,6 +13,9 @@ struct SubtitlesSettingsView: View {
 
     var body: some View {
         SettingsFormContainer {
+            if let manager = appEnvironment?.settingsManager {
+                DualSubtitleSettingsSection(manager: manager)
+            }
             fontSection
             colorsSection
             styleSection
@@ -315,6 +318,36 @@ struct SubtitlesSettingsView: View {
         // Apply changes to active MPV player immediately
         if let mpvBackend = appEnvironment?.playerService.currentBackend as? MPVBackend {
             mpvBackend.updateSubtitleSettings()
+        }
+    }
+}
+
+private struct DualSubtitleSettingsSection: View {
+    @Environment(\.appEnvironment) private var appEnvironment
+    @Bindable var manager: SettingsManager
+
+    private static let languages = (AudioSection.languageCodes.filter { $0 != "zh" } + ["zh-Hans", "zh-Hant"])
+        .map { (code: $0, name: Locale.current.localizedString(forIdentifier: $0) ?? $0) }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+    var body: some View {
+        SettingsFormSection("settings.subtitles.dual") {
+            Toggle("settings.subtitles.dual.enabled", isOn: $manager.dualSubtitlePreferences.enabled)
+            if manager.dualSubtitlePreferences.enabled {
+                languagePicker("settings.subtitles.dual.primary", selection: $manager.dualSubtitlePreferences.primaryLanguage)
+                languagePicker("settings.subtitles.dual.secondary", selection: $manager.dualSubtitlePreferences.secondaryLanguage)
+            }
+        }
+        .onChange(of: manager.dualSubtitlePreferences) { _, _ in
+            appEnvironment?.playerService.applySubtitlePreferences()
+        }
+    }
+
+    private func languagePicker(_ title: String.LocalizationValue, selection: Binding<String>) -> some View {
+        PlatformMenuPicker(String(localized: title), selection: selection) {
+            ForEach(Self.languages, id: \.code) { language in
+                Text(language.name).tag(language.code)
+            }
         }
     }
 }

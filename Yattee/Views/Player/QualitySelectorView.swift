@@ -96,7 +96,10 @@ struct QualitySelectorView: View {
 
     /// The preferred subtitles language from settings
     var preferredSubtitlesLanguage: String? {
-        appEnvironment?.settingsManager.preferredSubtitlesLanguage
+        if appEnvironment?.playerService.usesDualSubtitles == true {
+            return appEnvironment?.settingsManager.dualSubtitlePreferences.primaryLanguage
+        }
+        return appEnvironment?.settingsManager.preferredSubtitlesLanguage
     }
 
     /// The preferred video quality from settings
@@ -121,7 +124,7 @@ struct QualitySelectorView: View {
         if (hasVideoOnlyStreams && !audioStreams.isEmpty) || embeddedAudioTracks.count > 1 {
             tabs.append(.audio)
         }
-        if !captions.isEmpty || !embeddedSubtitleTracks.isEmpty || canLoadExternalSubtitles {
+        if !captions.isEmpty || !embeddedSubtitleTracks.isEmpty || canLoadExternalSubtitles || appEnvironment?.playerService.usesDualSubtitles == true {
             tabs.append(.subtitles)
         }
         // The selector never renders with zero tabs; fall back to video.
@@ -163,7 +166,7 @@ struct QualitySelectorView: View {
     var hasNoStreams: Bool {
         if !showTabPicker && initialTab == .subtitles {
             return !isLoading && captions.isEmpty && embeddedSubtitleTracks.isEmpty
-                && !isPlayingDownloadedContent && !canLoadExternalSubtitles
+                && !isPlayingDownloadedContent && !canLoadExternalSubtitles && appEnvironment?.playerService.usesDualSubtitles != true
         }
         return !isLoading && streams.isEmpty && !isPlayingDownloadedContent
     }

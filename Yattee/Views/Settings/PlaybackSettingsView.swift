@@ -86,7 +86,7 @@ private struct QualitySection: View {
 
 // MARK: - Audio Section
 
-private struct AudioSection: View {
+struct AudioSection: View {
     @Bindable var settings: SettingsManager
 
     // All YouTube-supported language codes, sorted alphabetically by localized name

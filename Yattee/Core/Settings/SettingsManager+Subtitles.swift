@@ -10,6 +10,20 @@ import Foundation
 extension SettingsManager {
     // MARK: - Subtitle Settings
 
+    var dualSubtitlePreferences: DualSubtitlePreferences {
+        get {
+            if let cached = _dualSubtitlePreferences { return cached }
+            guard let data = localDefaults.data(forKey: "dualSubtitlePreferences"),
+                  let saved = try? JSONDecoder().decode(DualSubtitlePreferences.self, from: data)
+            else { return DualSubtitlePreferences() }
+            return saved
+        }
+        set {
+            _dualSubtitlePreferences = newValue
+            localDefaults.set(try? JSONEncoder().encode(newValue), forKey: "dualSubtitlePreferences")
+        }
+    }
+
     /// Subtitle appearance settings for MPV.
     /// Stored as JSON in local UserDefaults.
     /// NOT synced to iCloud - local-only storage since these are MPV-specific.

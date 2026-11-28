@@ -26,6 +26,8 @@ struct MPVTrack: Equatable, Sendable, Identifiable, Decodable {
     let isExternal: Bool
     /// Whether mpv currently plays this track.
     let isSelected: Bool
+    let selectionIndex: Int?
+    let externalFilename: String?
     /// Cover-art pseudo video tracks.
     let isAlbumArt: Bool
     let codec: String?
@@ -47,6 +49,8 @@ struct MPVTrack: Equatable, Sendable, Identifiable, Decodable {
         case isForced = "forced"
         case isExternal = "external"
         case isSelected = "selected"
+        case selectionIndex = "main-selection"
+        case externalFilename = "external-filename"
         case isAlbumArt = "albumart"
         case codec
         case channelCount = "demux-channel-count"
@@ -66,6 +70,8 @@ struct MPVTrack: Equatable, Sendable, Identifiable, Decodable {
         isForced = try container.decodeIfPresent(Bool.self, forKey: .isForced) ?? false
         isExternal = try container.decodeIfPresent(Bool.self, forKey: .isExternal) ?? false
         isSelected = try container.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+        selectionIndex = try container.decodeIfPresent(Int.self, forKey: .selectionIndex)
+        externalFilename = try container.decodeIfPresent(String.self, forKey: .externalFilename)
         isAlbumArt = try container.decodeIfPresent(Bool.self, forKey: .isAlbumArt) ?? false
         codec = try container.decodeIfPresent(String.self, forKey: .codec)
         channelCount = try container.decodeIfPresent(Int.self, forKey: .channelCount)
@@ -100,6 +106,8 @@ struct MPVTrack: Equatable, Sendable, Identifiable, Decodable {
         self.isForced = isForced
         self.isExternal = isExternal
         self.isSelected = isSelected
+        self.selectionIndex = isSelected ? 0 : nil
+        self.externalFilename = nil
         self.isAlbumArt = isAlbumArt
         self.codec = codec
         self.channelCount = channelCount

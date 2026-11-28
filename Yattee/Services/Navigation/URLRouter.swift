@@ -10,6 +10,11 @@ import Foundation
 /// Routes URLs to navigation destinations.
 struct URLRouter: Sendable {
 
+    static func isAppScheme(_ scheme: String?) -> Bool {
+        guard let scheme = scheme?.lowercased() else { return false }
+        return scheme == "yattee-dual" || scheme == "yattee"
+    }
+
     // MARK: - Main Routing
 
     /// Route a URL only if we are *confident* the app can handle it natively —
@@ -31,7 +36,7 @@ struct URLRouter: Sendable {
         let url = unwrapped(url)
 
         // Try custom scheme first
-        if url.scheme?.lowercased() == "yattee" {
+        if URLRouter.isAppScheme(url.scheme) {
             return parseCustomScheme(url)
         }
 
@@ -133,7 +138,7 @@ struct URLRouter: Sendable {
     /// intact - URLComponents would split the inner URL's own query into separate wrapper
     /// items (losing e.g. `&t=120`), so take the raw remainder after `?url=` instead.
     func unwrapped(_ url: URL) -> URL {
-        guard url.scheme?.lowercased() == "yattee", url.host == "open",
+        guard URLRouter.isAppScheme(url.scheme), url.host == "open",
               let range = url.absoluteString.range(of: "?url=") else {
             return url
         }
@@ -143,7 +148,7 @@ struct URLRouter: Sendable {
             return url
         }
         // Unwrap once more in case the wrapper was itself wrapped
-        if innerURL.scheme?.lowercased() == "yattee", innerURL.host == "open", innerURL != url {
+        if URLRouter.isAppScheme(innerURL.scheme), innerURL.host == "open", innerURL != url {
             return unwrapped(innerURL)
         }
         return innerURL
