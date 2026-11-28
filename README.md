@@ -10,7 +10,7 @@
 https://github.com/gonghuachao/yattee-dual/releases/latest/download/altstore.json
 ```
 
-SponsorBlock 按视频获取社区提交的片段，同次运行内复用缓存。后端实例的服务端更新由实例维护者部署。客户端或 MPVKit 有改动时，功能分支的验证工作流会构建新的 IPA，通过测试后发布到同一来源。在 AltStore 看到新版时点 Update 即可。免费账号使用 AltServer 续签当前安装，iCloud 同步依赖签名权限。
+SponsorBlock 按视频获取社区提交的片段，同次运行内复用缓存。后端实例的服务端更新由实例维护者部署。每周一 09:17 UTC 自动检查官方 main，有新提交且能无冲突合并时，会构建新的 IPA。iPad 测试通过后发布到同一来源，合并冲突或 iPad 验证失败时保留当前发布版。在 AltStore 看到新版时点 Update 即可。免费账号使用 AltServer 续签当前安装，iCloud 同步依赖签名权限。
 
 项目保留上游源码和 AGPL-3.0 许可证。每个发布版本的标签对应构建它的源码。[上游 Yattee](https://github.com/yattee/yattee) · [发布记录](https://github.com/gonghuachao/yattee-dual/releases)
 

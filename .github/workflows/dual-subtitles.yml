@@ -1,10 +1,11 @@
 name: Verify Yattee Dual
 on:
+  workflow_dispatch:
   push:
     branches: [feature/dual-subtitles]
 concurrency:
   group: dual-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -37,11 +38,16 @@ jobs:
         with:
           name: Yattee-Dual-unsigned
           path: Yattee-Dual.ipa
+      - name: Boot the iPad simulator
+        if: matrix.platform == 'iPad-simulator'
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
+          echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
       - name: Run the iPad test suite
         if: matrix.platform == 'iPad-simulator'
         run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
       - name: Report iPad test results
         if: always() && matrix.platform == 'iPad-simulator'
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"

@@ -13,6 +13,9 @@ repo = os.environ["GITHUB_REPOSITORY"]
 with zipfile.ZipFile(ipa) as archive:
     info = plistlib.loads(archive.read("Payload/Yattee.app/Info.plist"))
 
+if info["CFBundleIdentifier"] != "com.gonghuachao.yattee.dual" or 2 not in info["UIDeviceFamily"]:
+    raise ValueError("Unexpected iPad application identity")
+
 build = info["CFBundleVersion"]
 tag = f"dual-{build}"
 repo_url = f"https://github.com/{repo}"
