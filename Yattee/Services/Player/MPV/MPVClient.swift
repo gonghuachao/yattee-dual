@@ -1438,8 +1438,31 @@ final class MPVClient: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// Read the rendered pixels directly on builds whose FFmpeg has no image encoders.
+    func subtitleFrame() -> (width: Int, height: Int, stride: Int, bgr0: Data)? {
+        mpvQueue.sync {
+            var result = mpv_node()
+            guard commandUnsafe(["screenshot-raw", "subtitles", "bgr0"], returning: &result) else { return nil }
+            defer { mpv_free_node_contents(&result) }
+            guard result.format == MPV_FORMAT_NODE_MAP, let list = result.u.list?.pointee,
+                  let keys = list.keys else { return nil }
+            var fields: [String: mpv_node] = [:]
+            for index in 0..<Int(list.num) {
+                if let key = keys[index] { fields[String(cString: key)] = list.values[index] }
+            }
+            guard let w = fields["w"], w.format == MPV_FORMAT_INT64,
+                  let h = fields["h"], h.format == MPV_FORMAT_INT64,
+                  let stride = fields["stride"], stride.format == MPV_FORMAT_INT64,
+                  let pixels = fields["data"], pixels.format == MPV_FORMAT_BYTE_ARRAY,
+                  let array = pixels.u.ba?.pointee, let bytes = array.data else { return nil }
+            return (Int(w.u.int64), Int(h.u.int64), Int(stride.u.int64), Data(bytes: bytes, count: array.size))
+        }
+    }
+    #endif
+
     /// Send a command to MPV without locking (must be called on mpvQueue).
-    private func commandUnsafe(_ args: [String]) -> Bool {
+    private func commandUnsafe(_ args: [String], returning node: UnsafeMutablePointer<mpv_node>? = nil) -> Bool {
         guard let mpv, !isDestroyed else {
             logWarning("Command failed: not initialized or destroyed")
             return false
@@ -1456,7 +1479,8 @@ final class MPVClient: @unchecked Sendable {
             // Cast mutable pointers to const pointers
             var constPtrs = buffer.map { UnsafePointer($0) }
             return constPtrs.withUnsafeMutableBufferPointer { constBuffer in
-                mpv_command(mpv, constBuffer.baseAddress)
+                if let node { return mpv_command_ret(mpv, constBuffer.baseAddress, node) }
+                return mpv_command(mpv, constBuffer.baseAddress)
             }
         }
 

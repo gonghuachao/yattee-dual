@@ -6,8 +6,6 @@
 //
 
 import Foundation
-import CoreGraphics
-import ImageIO
 import Testing
 @testable import Yattee
 
@@ -54,18 +52,6 @@ struct DualSubtitleTests {
         #expect(caption.url.absoluteString == "https://example.org/api/timedtext?token=a%2Bb&fmt=vtt")
     }
 
-    private func hasText(in image: CGImage, topHalf: Bool) throws -> Bool {
-        let height = image.height / 2
-        let region = CGRect(x: 0, y: topHalf ? 0 : height, width: image.width, height: height)
-        let half = try #require(image.cropping(to: region))
-        let context = try #require(CGContext(data: nil, width: half.width, height: half.height,
-            bitsPerComponent: 8, bytesPerRow: half.width, space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.draw(half, in: CGRect(x: 0, y: 0, width: half.width, height: half.height))
-        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        return UnsafeBufferPointer(start: pixels, count: half.width * half.height).contains { $0 > 64 }
-    }
-
     @MainActor @Test func mpvDisplaysEachCombination() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -97,13 +83,17 @@ struct DualSubtitleTests {
                     let bottomText = await client.getStringAsync("sub-text") ?? ""
                     let topText = await client.getStringAsync("secondary-sub-text") ?? ""
                     if bottomText == (bottom?.label ?? ""), topText == (top?.label ?? "") {
-                        let screenshot = directory.appendingPathComponent("captions.png")
-                        #expect(client.command(["screenshot-to-file", screenshot.path, "subtitles"]))
-                        let source = try #require(CGImageSourceCreateWithURL(screenshot as CFURL, nil))
-                        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-                        // Our fixture is entirely black: bright pixels can only be captions.
-                        #expect(try hasText(in: image, topHalf: true) == (top != nil))
-                        #expect(try hasText(in: image, topHalf: false) == (bottom != nil))
+                        let frame = try #require(client.subtitleFrame())
+                        try #require(frame.height > 1 && frame.stride >= frame.width * 4)
+                        try #require(frame.bgr0.count >= (frame.height - 1) * frame.stride + frame.width * 4)
+                        func hasText(in rows: Range<Int>) -> Bool {
+                            rows.contains { y in
+                                (0..<frame.width).contains { x in frame.bgr0[y * frame.stride + x * 4] > 64 }
+                            }
+                        }
+                        // The fixture is black, so white pixels can only come from the captions.
+                        #expect(hasText(in: 0..<frame.height / 2) == (top != nil))
+                        #expect(hasText(in: frame.height / 2..<frame.height) == (bottom != nil))
                         return
                     }
                 }
