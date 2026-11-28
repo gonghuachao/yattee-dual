@@ -2,6 +2,9 @@ name: Verify Yattee Dual
 on:
   push:
     branches: [feature/dual-subtitles]
+concurrency:
+  group: dual-subtitles-verification
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -11,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macOS, iOS]
+        platform: [macOS, iOS, iPad-simulator]
     steps:
       - uses: actions/checkout@v4
       - name: Select the latest stable Xcode on the runner
@@ -24,14 +27,47 @@ jobs:
       - name: Package for local signing
         if: matrix.platform == 'iOS'
         run: |
+          build_number=$((278 + GITHUB_RUN_NUMBER))
+          xcodebuild -scheme Yattee -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$build_number" build
           mkdir Payload
-          mv build/Build/Products/Debug-iphoneos/Yattee.app Payload/
+          mv build/Build/Products/Release-iphoneos/Yattee.app Payload/
           ditto -c -k --keepParent Payload Yattee-Dual.ipa
       - uses: actions/upload-artifact@v4
         if: matrix.platform == 'iOS'
         with:
           name: Yattee-Dual-unsigned
           path: Yattee-Dual.ipa
+      - name: Run playback tests on an iPad
+        if: matrix.platform == 'iPad-simulator'
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:YatteeTests/DualSubtitleTests
       - name: Build and test on macOS
         if: matrix.platform == 'macOS'
-        run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS=
+        run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= -resultBundlePath "$RUNNER_TEMP/mac-tests.xcresult"
+      - name: Preserve test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.platform }}
+          path: |
+            ~/Library/Logs/DiagnosticReports/Yattee*.ips
+            ${{ runner.temp }}/mac-tests.xcresult
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Yattee-Dual-unsigned
+      - name: Publish the verified build and AltStore source together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/dual-altstore-source.py Yattee-Dual.ipa
+          build=$(jq -r '.apps[0].versions[0].buildVersion' altstore.json)
+          gh release create "dual-$build" --target "$GITHUB_SHA" --latest --title "Yattee Dual ($build)" --notes "iPadOS 18+. Install or update using AltStore Classic." Yattee-Dual.ipa altstore.json

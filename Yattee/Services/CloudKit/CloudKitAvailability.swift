@@ -6,6 +6,9 @@
 //
 
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 /// Sideloaded installs (AltStore, SideStore, Sideloadly, …) are re-signed by a
 /// team that cannot register `iCloud.stream.yattee.app` (container IDs are
@@ -19,11 +22,25 @@ enum CloudKitAvailability {
     /// an embedded profile (App Store, TestFlight, simulator) always carry the
     /// correct entitlements and are treated as available.
     static let isAvailable: Bool = {
+        #if os(macOS)
+        // Ad-hoc Mac builds (including the test host) have no provisioning
+        // profile. Check the running executable's signed entitlements instead.
+        guard let task = SecTaskCreateFromSelf(nil),
+              let containers = SecTaskCopyValueForEntitlement(task,
+                  "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String]
+        else { return false }
+        return containers.contains(AppIdentifiers.iCloudContainer)
+        #else
         guard let entitlements = embeddedProvisioningEntitlements() else {
+            #if targetEnvironment(simulator)
+            return false
+            #else
             return true
+            #endif
         }
         let containers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String] ?? []
         return containers.contains(AppIdentifiers.iCloudContainer)
+        #endif
     }()
 
     /// Extracts the entitlements dictionary from the embedded provisioning

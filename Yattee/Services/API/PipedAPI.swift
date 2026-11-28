@@ -919,10 +919,10 @@ struct PipedSubtitle: Decodable, Sendable {
         // from that same endpoint so libmpv can demux the text track.
         if mimeType == "application/ttml+xml", resolved.path.hasSuffix("/timedtext"),
            var components = URLComponents(url: resolved, resolvingAgainstBaseURL: false) {
-            var items = components.queryItems ?? []
+            var items = components.percentEncodedQueryItems ?? []
             items.removeAll { $0.name == "fmt" }
             items.append(URLQueryItem(name: "fmt", value: "vtt"))
-            components.queryItems = items
+            components.percentEncodedQueryItems = items
             captionURL = components.url ?? resolved
         }
         let label = name ?? code

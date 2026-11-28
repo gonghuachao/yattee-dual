@@ -45,6 +45,10 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
         if let pickedFileName {
             return pickedFileName
         }
+        if languageCode.contains("-") || languageCode.contains("_"),
+           let name = Locale.current.localizedString(forIdentifier: languageCode) {
+            return name
+        }
         // Try to get localized language name (AUTO badge shown separately in UI)
         if let localizedName = Locale.current.localizedString(forLanguageCode: baseLanguageCode) {
             return localizedName
