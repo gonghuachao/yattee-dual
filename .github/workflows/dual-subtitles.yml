@@ -20,7 +20,18 @@ jobs:
           xcode-version: latest-stable
       - name: Build for iPad
         if: matrix.platform == 'iOS'
-        run: xcodebuild -scheme Yattee -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -scheme Yattee -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package for local signing
+        if: matrix.platform == 'iOS'
+        run: |
+          mkdir Payload
+          mv build/Build/Products/Debug-iphoneos/Yattee.app Payload/
+          ditto -c -k --keepParent Payload Yattee-Dual.ipa
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'iOS'
+        with:
+          name: Yattee-Dual-unsigned
+          path: Yattee-Dual.ipa
       - name: Build and test on macOS
         if: matrix.platform == 'macOS'
         run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS=
