@@ -66,6 +66,7 @@ jobs:
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mac-tests.xcresult"
 
   publish:
+    if: github.ref == 'refs/heads/feature/dual-subtitles'
     needs: build
     runs-on: ubuntu-latest
     permissions:

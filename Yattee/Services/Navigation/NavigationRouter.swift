@@ -37,7 +37,7 @@ final class NavigationRouter {
     /// Settings sheet and clears it.
     var pendingSettingsSheet = false
 
-    @ObservationIgnored private var hasAppliedStartupTab = false
+    private(set) var startupSection: SidebarMainItem?
     @ObservationIgnored private var isSidebarManagerConfigured = false
 
     /// Called after every selection change (Handoff updates).
@@ -93,8 +93,8 @@ final class NavigationRouter {
     /// A destination pushed before the first layout appeared (a cold-launch
     /// deep link or Handoff) wins over the startup preference.
     func applyStartupTabIfNeeded(_ startupTab: SidebarMainItem) {
-        guard !hasAppliedStartupTab else { return }
-        hasAppliedStartupTab = true
+        guard startupSection == nil else { return }
+        startupSection = startupTab
         guard stack(for: selection).isEmpty else { return }
         selection = startupTab.sidebarItem
     }

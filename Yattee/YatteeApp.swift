@@ -88,6 +88,12 @@ struct YatteeApp: App {
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 #endif
                 .onOpenURL { url in
+                    #if os(iOS)
+                    if URLRouter.isAppScheme(url.scheme), url.host == "open",
+                       appEnvironment.navigationCoordinator.playFromPersonalHome(URLRouter().unwrapped(url)) {
+                        return
+                    }
+                    #endif
                     let callback = XCallback(url)
                     if let action = LinkActionParser().parse(url) {
                         if action.dismissesPresentations {

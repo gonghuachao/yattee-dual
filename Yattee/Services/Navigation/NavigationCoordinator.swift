@@ -23,6 +23,20 @@ final class NavigationCoordinator {
         }
     }
 
+    #if os(iOS)
+    var didConsiderPersonalHome = false
+    var personalHomePresented = false
+    var personalHomePlayback: LinkAction?
+
+    /// Start native playback after the Safari presentation has finished dismissing.
+    func playFromPersonalHome(_ url: URL) -> Bool {
+        guard personalHomePresented, let video = YouTubeHomeVideo(url) else { return false }
+        personalHomePlayback = .play(video.url, startTime: URLRouter().parseTimestamp(url))
+        personalHomePresented = false
+        return true
+    }
+    #endif
+
     /// Currently selected home sub-tab.
     var selectedHomeTab: HomeTab = .playlists {
         didSet {
@@ -307,6 +321,10 @@ final class NavigationCoordinator {
     /// only from external entry points: in-app navigation and layout swaps
     /// must keep an open sheet.
     func dismissPresentations() {
+        #if os(iOS)
+        personalHomePlayback = nil
+        personalHomePresented = false
+        #endif
         dismissPresentationsGeneration += 1
     }
 

@@ -1,0 +1,52 @@
+//
+//  PersonalYouTubeHomeTests.swift
+//  YatteeTests
+//
+//  Video handoff from the account Home page to native playback.
+//
+
+import Foundation
+import Testing
+@testable import Yattee
+
+@Suite("YouTube Home video links")
+struct PersonalYouTubeHomeTests {
+    @Test(arguments: [
+        "https://www.youtube.com/watch?list=PL123&v=a_B-c9d8e7F&si=discard",
+        "https://m.youtube.com/shorts/a_B-c9d8e7F",
+        "https://youtube.com/live/a_B-c9d8e7F",
+        "https://youtu.be/a_B-c9d8e7F?t=1m30s"
+    ])
+    func selectsOnlyTheVideo(_ link: String) throws {
+        let url = try #require(URL(string: link))
+        #expect(YouTubeHomeVideo(url)?.url.absoluteString == "https://www.youtube.com/watch?v=a_B-c9d8e7F")
+    }
+
+    @Test(arguments: [
+        "https://www.youtube.com/", "https://accounts.google.com/",
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com.evil.example/watch?v=a_B-c9d8e7F",
+        "https://someone@youtube.com/watch?v=a_B-c9d8e7F",
+        "http://youtube.com/watch?v=a_B-c9d8e7F", "https://youtu.be/tooShort",
+        "https://youtu.be/a_B-c9d8e7!", "https://youtube.com/shorts/a_B-c9d8e7F/extra"
+    ])
+    func rejectsNonVideoLinks(_ link: String) throws {
+        let url = try #require(URL(string: link))
+        #expect(YouTubeHomeVideo(url) == nil)
+    }
+
+    #if os(iOS)
+    @MainActor @Test func handsOffOnlyWhileTheFeedIsOpen() throws {
+        let navigation = NavigationCoordinator()
+        let link = try #require(URL(string: "https://youtu.be/a_B-c9d8e7F?t=1m30s&si=discard"))
+        let canonical = try #require(YouTubeHomeVideo(link)?.url)
+        #expect(!navigation.playFromPersonalHome(link))
+        navigation.personalHomePresented = true
+        #expect(navigation.playFromPersonalHome(link))
+        #expect(!navigation.personalHomePresented)
+        #expect(navigation.personalHomePlayback == .play(canonical, startTime: 90))
+        navigation.dismissPresentations()
+        #expect(navigation.personalHomePlayback == nil)
+    }
+    #endif
+}

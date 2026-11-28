@@ -155,6 +155,9 @@ struct HomeView: View {
         // Split from `chrome` so the modifier chain stays within what the
         // type-checker will resolve in one expression.
         dataObservers(chrome)
+            #if os(iOS)
+            .modifier(PersonalYouTubeHomeModifier())
+            #endif
     }
 
     private var chrome: some View {

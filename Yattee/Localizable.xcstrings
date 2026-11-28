@@ -7,6 +7,54 @@
     "-%@" : {
 
     },
+    "home.youtube.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube Home"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube 首页"
+          }
+        }
+      }
+    },
+    "home.youtube.play" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play in Yattee Dual"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Yattee 双字幕中播放"
+          }
+        }
+      }
+    },
+    "home.youtube.onLaunch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open YouTube Home on launch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动时打开 YouTube 首页"
+          }
+        }
+      }
+    },
     "settings.subtitles.dual" : {
       "localizations" : {
         "en" : {

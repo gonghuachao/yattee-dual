@@ -8,6 +8,9 @@
 import SwiftUI
 
 struct HomeSettingsView: View {
+    #if os(iOS)
+    @AppStorage("openPersonalYouTubeHomeOnLaunch") private var opensYouTubeOnLaunch = true
+    #endif
     @Environment(\.appEnvironment) private var appEnvironment
 
     // Local state for editing (copied from settings on appear, saved on dismiss)
@@ -47,6 +50,11 @@ struct HomeSettingsView: View {
 
     var body: some View {
         List {
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Toggle(String(localized: "home.youtube.onLaunch"), isOn: $opensYouTubeOnLaunch)
+            }
+            #endif
             #if !os(tvOS)
             shortcutsSection
             availableShortcutsSection
