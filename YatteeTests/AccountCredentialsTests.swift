@@ -844,6 +844,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -863,6 +864,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -885,6 +887,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -922,6 +925,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { "_recordA" },
             accountAvailabilityProvider: { harness.availability },
@@ -942,6 +946,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -966,6 +971,7 @@ struct CredentialIdentityScopeTests {
         harness.tokenlessRecord = "_recordA"
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { harness.tokenlessRecord },
             accountAvailabilityProvider: { harness.availability },
@@ -989,6 +995,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { "_recordA" },
             accountAvailabilityProvider: { harness.availability },
@@ -1010,6 +1017,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -1035,6 +1043,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { harness.tokenlessRecord },
             accountAvailabilityProvider: { harness.availability },
@@ -1062,6 +1071,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -1099,6 +1109,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -1126,6 +1137,7 @@ struct CredentialIdentityScopeTests {
 
         let scope = CredentialIdentityScope(
             defaults: makeDefaults(),
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { "_shouldNotBeUsed" },
             accountAvailabilityProvider: { harness.availability },
@@ -1144,6 +1156,7 @@ struct CredentialIdentityScopeTests {
 
         let first = CredentialIdentityScope(
             defaults: defaults,
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { await harness.resolve() },
             accountAvailabilityProvider: { harness.availability },
@@ -1155,6 +1168,7 @@ struct CredentialIdentityScopeTests {
         // Relaunch: no network involved this time.
         let second = CredentialIdentityScope(
             defaults: defaults,
+            cloudKitAvailable: true,
             fingerprintProvider: { harness.fingerprint },
             resolveUserRecordID: { nil },
             accountAvailabilityProvider: { harness.availability },

@@ -62,6 +62,7 @@ final class CredentialIdentityScope {
     private let defaults: UserDefaults
     private let resolveUserRecordID: @Sendable () async -> String?
     private let fingerprintProvider: @Sendable () -> String?
+    private let cloudKitAvailable: Bool
     private let accountAvailabilityProvider: @Sendable () async -> CloudKitIdentity.AccountAvailability
     /// Backoff between attempts. Injectable so tests don't pay real seconds.
     private let retryDelay: @Sendable (Int) async -> Void
@@ -127,6 +128,7 @@ final class CredentialIdentityScope {
 
     init(
         defaults: UserDefaults = .standard,
+        cloudKitAvailable: Bool = CloudKitAvailability.isAvailable,
         fingerprintProvider: @escaping @Sendable () -> String? = { CloudKitIdentity.ubiquityFingerprint },
         resolveUserRecordID: @escaping @Sendable () async -> String? = { await CloudKitIdentity.userRecordID() },
         accountAvailabilityProvider: @escaping @Sendable () async -> CloudKitIdentity.AccountAvailability = {
@@ -137,6 +139,7 @@ final class CredentialIdentityScope {
         }
     ) {
         self.defaults = defaults
+        self.cloudKitAvailable = cloudKitAvailable
         self.fingerprintProvider = fingerprintProvider
         self.resolveUserRecordID = resolveUserRecordID
         self.accountAvailabilityProvider = accountAvailabilityProvider
@@ -216,6 +219,7 @@ final class CredentialIdentityScope {
     /// `nil` pins the unresolved state.
     init(fixedScope: String?, defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        cloudKitAvailable = false
         fingerprintProvider = { nil }
         resolveUserRecordID = { nil }
         accountAvailabilityProvider = { .indeterminate }
@@ -256,7 +260,7 @@ final class CredentialIdentityScope {
         }
         fingerprint = current
 
-        guard CloudKitAvailability.isAvailable else {
+        guard cloudKitAvailable else {
             // No iCloud entitlement: nothing can sync, and there is no ambient
             // identity for a retained credential to leak to.
             resolvedWithoutToken = false

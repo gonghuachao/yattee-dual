@@ -18,9 +18,8 @@ import Security
 enum CloudKitAvailability {
     /// Whether CloudKit APIs may be used in this installation.
     ///
-    /// Determined by parsing the embedded provisioning profile. Builds without
-    /// an embedded profile (App Store, TestFlight, simulator) always carry the
-    /// correct entitlements and are treated as available.
+    /// Read the signed entitlements on Mac and the provisioning profile on
+    /// sideloaded devices. The simulator uses local storage.
     static let isAvailable: Bool = {
         #if os(macOS)
         // Ad-hoc Mac builds (including the test host) have no provisioning

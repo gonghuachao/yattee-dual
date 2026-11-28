@@ -37,7 +37,7 @@ enum AppIdentifiers {
 
     // MARK: - URL Sessions
 
-    static let downloadSession = "stream.yattee.downloads"
+    static let downloadSession = "\(bundleIdentifier).downloads"
 
     // MARK: - Logging
 

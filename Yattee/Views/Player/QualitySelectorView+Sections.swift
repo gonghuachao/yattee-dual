@@ -913,12 +913,12 @@ extension QualitySelectorView {
                 Text("settings.subtitles.dual.primary").font(.headline)
                 primarySubtitleRows
                 Text("settings.subtitles.dual.secondary").font(.headline)
+                CaptionRowView(caption: nil, isSelected: player.secondaryCaption == nil, isPreferred: false) {
+                    player.selectSecondaryCaption(nil)
+                }
                 if player.secondaryCaptionOptions.isEmpty {
                     Text("stream.subtitles.dual.unavailable").foregroundStyle(.secondary)
                 } else {
-                    CaptionRowView(caption: nil, isSelected: player.secondaryCaption == nil, isPreferred: false) {
-                        player.selectSecondaryCaption(nil)
-                    }
                     ForEach(player.secondaryCaptionOptions) { caption in
                         CaptionRowView(caption: caption, isSelected: caption == player.secondaryCaption,
                                        isPreferred: false) {

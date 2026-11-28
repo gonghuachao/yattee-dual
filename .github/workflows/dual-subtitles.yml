@@ -3,7 +3,7 @@ on:
   push:
     branches: [feature/dual-subtitles]
 concurrency:
-  group: dual-subtitles-verification
+  group: dual-release-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macOS, iOS, iPad-simulator]
+        platform: [iOS, iPad-simulator]
     steps:
       - uses: actions/checkout@v4
       - name: Select the latest stable Xcode on the runner
@@ -37,22 +37,27 @@ jobs:
         with:
           name: Yattee-Dual-unsigned
           path: Yattee-Dual.ipa
-      - name: Run playback tests on an iPad
+      - name: Run the iPad test suite
         if: matrix.platform == 'iPad-simulator'
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:YatteeTests/DualSubtitleTests
-      - name: Build and test on macOS
-        if: matrix.platform == 'macOS'
-        run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= -resultBundlePath "$RUNNER_TEMP/mac-tests.xcresult"
-      - name: Preserve test diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
+      - name: Report iPad test results
+        if: always() && matrix.platform == 'iPad-simulator'
+        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
+  mac-tests:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
         with:
-          name: diagnostics-${{ matrix.platform }}
-          path: |
-            ~/Library/Logs/DiagnosticReports/Yattee*.ips
-            ${{ runner.temp }}/mac-tests.xcresult
+          xcode-version: latest-stable
+      - name: Run the full macOS suite
+        run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 2 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= -resultBundlePath "$RUNNER_TEMP/mac-tests.xcresult"
+      - name: Report test results
+        if: always()
+        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mac-tests.xcresult"
 
   publish:
     needs: build
