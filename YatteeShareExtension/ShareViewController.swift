@@ -191,6 +191,7 @@ private struct SafariRecommendationPicker: View {
     var body: some View {
         NavigationStack {
             List {
+                Button(String(localized: "safari.importHome")) { importHome() }
                 Section {
                     ForEach(rows) { row in
                         let index = picked.firstIndex { $0.id == row.id }
@@ -212,7 +213,6 @@ private struct SafariRecommendationPicker: View {
                         .disabled(index == nil && picked.count >= 28)
                     }
                 }
-                Button(String(localized: "safari.importHome")) { importHome() }
             }
             .navigationTitle(Text("safari.selectForPlaylist"))
             .navigationBarTitleDisplayMode(.inline)
