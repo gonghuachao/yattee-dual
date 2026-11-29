@@ -12,8 +12,8 @@ extension DataManager {
     // MARK: - Local Playlists
 
     /// Creates a new local playlist.
-    func createPlaylist(title: String, description: String? = nil) -> LocalPlaylist {
-        let playlist = LocalPlaylist(title: title, description: description)
+    func createPlaylist(title: String, description: String? = nil, id: UUID = UUID()) -> LocalPlaylist {
+        let playlist = LocalPlaylist(id: id, title: title, description: description)
         modelContext.insert(playlist)
         save()
         
@@ -22,6 +22,22 @@ extension DataManager {
         
         NotificationCenter.default.post(name: .playlistsDidChange, object: nil)
         return playlist
+    }
+
+    func watchLaterPlaylist() -> LocalPlaylist {
+        let id = UUID(uuidString: "bdcb968b-be71-472e-9f2f-aa077112f667")!
+        return playlist(forID: id) ?? createPlaylist(title: String(localized: "library.watchLater"), id: id)
+    }
+
+    func reorderPlaylist(_ playlist: LocalPlaylist, itemIDs: [UUID]) {
+        let items = playlist.sortedItems
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        guard itemIDs.count == items.count, Set(itemIDs) == Set(byID.keys) else { return }
+        for (index, id) in itemIDs.enumerated() { byID[id]?.sortOrder = index }
+        playlist.updatedAt = .now
+        save()
+        cloudKitSync?.queuePlaylistSave(playlist)
+        NotificationCenter.default.post(name: .playlistsDidChange, object: nil)
     }
 
     /// A title no local playlist has yet: the base, else "Base (2)", "Base (3)"…

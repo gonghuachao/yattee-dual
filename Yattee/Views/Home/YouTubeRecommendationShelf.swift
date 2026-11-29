@@ -52,6 +52,9 @@ struct YouTubeRecommendationShelf: View {
     @Environment(\.appEnvironment) private var environment
     @Environment(\.scenePhase) private var phase
     @AppStorage("openPersonalYouTubeHomeOnLaunch") private var refreshOnOpen = true
+    @State private var selecting = false
+    @State private var picked: [YouTubeRecommendation] = []
+    @State private var editingList = false
     @State private var accountPage = false
     @State private var refreshID = 0
     @State private var lastAttempt: Date?
@@ -67,8 +70,22 @@ struct YouTubeRecommendationShelf: View {
                     Text("home.youtube.recommendations").font(.headline)
                     Spacer()
                     if refreshing { ProgressView().controlSize(.small) }
-                    if !rows.isEmpty {
+                    if selecting {
+                        Button(String(localized: "common.cancel")) { selecting = false; picked = [] }
+                        Button(String(localized: "library.arrange")) { editingList = true }.disabled(picked.isEmpty)
+                    } else {
                         Menu {
+                            if !rows.isEmpty {
+                                Button(String(localized: "library.create")) { picked = []; selecting = true }
+                            }
+                            Button(String(localized: "library.watchLater")) {
+                                let list = environment.dataManager.watchLaterPlaylist()
+                                navigation.router.push(.playlist(.local(list.id, title: list.title)))
+                            }
+                            Button(String(localized: "home.playlists.title")) { navigation.router.push(.playlists) }
+                            Button(String(localized: "tabs.bookmarks")) { navigation.router.push(.bookmarks) }
+                            Button(String(localized: "tabs.downloads")) { navigation.router.push(.downloads) }
+                            Divider()
                             Button(String(localized: "home.youtube.refresh")) { refreshID += 1 }
                             Button(String(localized: "home.youtube.connect")) { accountPage = true }
                             Button(String(localized: "home.youtube.import")) { navigation.personalHomePresented = true }
@@ -86,7 +103,13 @@ struct YouTubeRecommendationShelf: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
                         ForEach(rows) { row in
+                            VStack(alignment: .leading, spacing: 0) {
                             Button {
+                                if selecting {
+                                    if let i = picked.firstIndex(where: { $0.id == row.id }) { picked.remove(at: i) }
+                                    else { picked.append(row) }
+                                    return
+                                }
                                 guard let url = URL(string: "https://www.youtube.com/watch?v=" + row.id) else { return }
                                 navigation.openYouTubeRecommendation(url, in: environment)
                             } label: {
@@ -97,10 +120,19 @@ struct YouTubeRecommendationShelf: View {
                                                 image.resizable().scaledToFill()
                                             } placeholder: { Rectangle().fill(.quaternary) }
                                         }.clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .overlay(alignment: .topTrailing) {
+                                            if selecting {
+                                                if let i = picked.firstIndex(where: { $0.id == row.id }) {
+                                                    Text(verbatim: String(i+1)).bold().padding(7).background(.regularMaterial, in: Circle()).padding(5)
+                                                } else { Image(systemName: "circle").padding(7).background(.regularMaterial, in: Circle()).padding(5) }
+                                            }
+                                        }
                                     Text(verbatim: row.title).font(.subheadline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             .accessibilityLabel(Text(verbatim: row.title))
+                            if !selecting { RecommendationActions(video: row.video, app: environment).frame(maxWidth: .infinity, alignment: .trailing) }
+                            }
                         }
                     }
                 }
@@ -120,6 +152,9 @@ struct YouTubeRecommendationShelf: View {
                 guard !Task.isCancelled, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
                 refreshFailed = manual && data == nil
                 if let data { _ = navigation.youtubeRecommendations.replace(with: data) }
+            }
+            .sheet(isPresented: $editingList, onDismiss: { selecting = false; picked = [] }) {
+                RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video))
             }
             .sheet(isPresented: $accountPage, onDismiss: {
                 if importAfterDismiss {

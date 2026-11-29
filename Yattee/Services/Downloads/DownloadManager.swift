@@ -280,8 +280,13 @@ final class DownloadManager: NSObject {
         includeSubtitles: Bool,
         contentService: ContentService,
         instance: Instance,
+        bilingualOffline: Bool = false,
         suppressStartToast: Bool = false
     ) async throws {
+        if bilingualOffline {
+            guard preparingBilingual.insert(video.id).inserted else { throw DownloadError.alreadyDownloading }
+        }
+        defer { if bilingualOffline { preparingBilingual.remove(video.id) } }
         // Fetch streams and captions
         let fetchedVideo: Video
         let streams: [Stream]
@@ -334,6 +339,25 @@ final class DownloadManager: NSObject {
             )
         }
 
+        var bilingualDocument: String?
+        if bilingualOffline {
+            if videoStream.isVideoOnly && audioStream == nil { throw DownloadError.noStreamAvailable }
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            bilingualDocument = try await OfflineBilingualCaptions.document(captions: captions, session: session)
+            caption = nil
+            if let index = completedDownloads.firstIndex(where: { $0.videoID == video.id }), let bilingualDocument {
+                var download = completedDownloads[index]
+                let previous = download.localCaptionPath
+                try installBilingual(bilingualDocument, in: &download)
+                completedDownloads[index] = download
+                saveDownloads()
+                if let previous, previous != download.localCaptionPath {
+                    try? fileManager.removeItem(at: downloadsDirectory().appendingPathComponent(previous))
+                }
+                return
+            }
+        }
         // Get storyboard
         let storyboard = storyboards.highest()
 
@@ -348,6 +372,7 @@ final class DownloadManager: NSObject {
             streamURL: videoStream.url,
             audioStreamURL: videoStream.isVideoOnly ? audioStream?.url : nil,
             captionURL: caption?.url,
+            bilingualDocument: bilingualDocument,
             audioLanguage: audioStream?.audioLanguage,
             captionLanguage: caption?.languageCode,
             httpHeaders: videoStream.httpHeaders,
@@ -359,6 +384,15 @@ final class DownloadManager: NSObject {
             audioBitrate: audioBitrate,
             suppressStartToast: suppressStartToast
         )
+    }
+
+    private(set) var preparingBilingual = Set<VideoID>()
+
+    private func installBilingual(_ document: String, in download: inout Download) throws {
+        let name = download.id.uuidString + "_en-zh.ass"
+        try document.write(to: downloadsDirectory().appendingPathComponent(name), atomically: true, encoding: .utf8)
+        download.localCaptionPath = name
+        download.captionProgress = 1
     }
 
     /// Automatically enqueue a media source video (SMB/WebDAV/local) for download.
@@ -644,6 +678,7 @@ final class DownloadManager: NSObject {
         streamURL: URL,
         audioStreamURL: URL? = nil,
         captionURL: URL? = nil,
+        bilingualDocument: String? = nil,
         audioLanguage: String? = nil,
         captionLanguage: String? = nil,
         httpHeaders: [String: String]? = nil,
@@ -666,7 +701,7 @@ final class DownloadManager: NSObject {
             throw DownloadError.alreadyDownloaded
         }
 
-        let download = Download(
+        var download = Download(
             video: video,
             quality: quality,
             formatID: formatID,
@@ -685,6 +720,7 @@ final class DownloadManager: NSObject {
             audioBitrate: audioBitrate
         )
 
+        if let bilingualDocument { try installBilingual(bilingualDocument, in: &download) }
         activeDownloads.append(download)
         downloadingVideoIDs.insert(download.videoID)
         downloadProgressByVideo[download.videoID] = DownloadProgressInfo(progress: 0, isIndeterminate: true)

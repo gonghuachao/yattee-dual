@@ -126,6 +126,7 @@ struct UnifiedPlaylistDetailView: View {
     // MARK: - Local-only State
 
     @State private var localPlaylist: LocalPlaylist?
+    @State private var showingOrder = false
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirmation = false
     @State private var isDescriptionExpanded = false
@@ -264,6 +265,13 @@ struct UnifiedPlaylistDetailView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 macOSNavigationTitle
+            }
+        }
+        #endif
+        #if os(iOS)
+        .sheet(isPresented: $showingOrder, onDismiss: { loadLocalPlaylist() }) {
+            if let localPlaylist, let dataManager {
+                PlaylistOrderSheet(playlist: localPlaylist, data: dataManager, items: localPlaylist.sortedItems)
             }
         }
         #endif
@@ -600,6 +608,11 @@ struct UnifiedPlaylistDetailView: View {
                     }
                 }
 
+                #if os(iOS)
+                if localPlaylist != nil, videos.count > 1 {
+                    Button(String(localized: "library.reorder"), systemImage: "arrow.up.arrow.down") { showingOrder = true }
+                }
+                #endif
                 // Edit and Delete: local playlists, and server-side ones this
                 // account owns.
                 if (isLocal && localPlaylist != nil) || canEditRemotePlaylist {

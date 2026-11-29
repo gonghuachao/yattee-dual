@@ -146,7 +146,7 @@ struct YouTubeBilingualTests {
             }
             try await Task.sleep(for: .milliseconds(200))
         }
-        Issue.record("Recommendation playback did not select the real timed bilingual track before the deadline")
+        Issue.record("Recommendation playback: time=\(player.state.currentTime), error=\(player.state.errorMessage ?? "none"), tracks=\(player.embeddedTracks.count), status=\(player.bilingualPlayback.message ?? "none")")
     }
 
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
@@ -204,7 +204,65 @@ struct YouTubeBilingualTests {
         try await waitForPair(seconds: 2)
         try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-seek-reopen-verified"))
     }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+    func downloadColdBrewThenPlayLocally() async throws {
+        let app = AppEnvironment.shared
+        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
+        let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold Brew")
+        let manager = app.downloadManager
+        defer { app.playerService.stop() }
+        try await manager.autoEnqueue(card.video, preferredQuality: .sd360p, preferredAudioLanguage: "en",
+            preferredSubtitlesLanguage: nil, includeSubtitles: false, contentService: app.contentService,
+            instance: instance, bilingualOffline: true)
+        let deadline = Date().addingTimeInterval(240)
+        while Date() < deadline {
+            if let download = manager.download(for: card.video.id) {
+                try #require(download.status != .failed, "Download failed: \(download.error ?? "")")
+                if download.status == .completed {
+                    let files = try #require(manager.videoAndStream(for: download))
+                    let captions = try #require(files.captionURL)
+                    try #require(files.stream.url.isFileURL && (files.audioStream?.url.isFileURL ?? true) && captions.isFileURL)
+                    let text = try String(contentsOf: captions, encoding: .utf8)
+                    try #require(text.contains(#"\c&H00FFFF&"#) && text.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
+                    let player = app.playerService
+                    player.openVideo(card.video, startTime: 340, forceStartTime: true)
+                    let playback = Date().addingTimeInterval(40)
+                    while Date() < playback {
+                        if player.state.currentTime > 340.1, player.state.currentStream?.url.isFileURL == true,
+                           player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == captions.path || $0.externalFilename == captions.absoluteString) }) {
+                            player.stop()
+                            await manager.delete(download)
+                            try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("offline-verified"))
+                            return
+                        }
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                    Issue.record("Local playback failed to advance with its saved bilingual track: \(player.state.errorMessage ?? "no player error")")
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        Issue.record("Bilingual download never reached completion")
+    }
     #endif
+
+    @MainActor @Test func libraryKeepsBookmarksWatchLaterAndPlaylistOrder() throws {
+        let data = try DataManager.preview()
+        let a = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold brew").video
+        let b = YouTubeRecommendation(id: "zjkBMFhNj_g", title: "Lecture").video
+        let later = data.watchLaterPlaylist()
+        data.addToPlaylist(a, playlist: later)
+        data.addToPlaylist(a, playlist: later)
+        #expect(data.watchLaterPlaylist().sortedItems.filter { $0.videoID == a.id.videoID }.count == 1)
+        data.addBookmark(for: b)
+        #expect(data.isBookmarked(videoID: b.id.videoID))
+        let list = data.createPlaylist(title: "Test")
+        for video in [a,b] { data.addToPlaylist(video, playlist: list) }
+        data.reorderPlaylist(list, itemIDs: list.sortedItems.reversed().map(\.id))
+        #expect(data.playlist(forID: list.id)?.sortedItems.map(\.videoID) == [b.id.videoID, a.id.videoID])
+    }
 
     @Test func recommendationsAreDeduplicatedAndRejectForeignLinks() {
         let raw = #"[{"id":"a_B-c9d8e7F","title":"One"},{"id":"a_B-c9d8e7F","title":"Again"},{"id":"https://other","title":"Other"}]"#
