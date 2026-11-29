@@ -68,7 +68,7 @@ def visible_text(nodes):
             "x":left*w/px,"y":top*h/py,"width":(right-left)*w/px,"height":(bottom-top)*h/py}})
     return results
 
-def wait_for(options, *, click=False, timeout=35):
+def wait_for(options, *, click=False, timeout=70):
     stop = time.monotonic() + timeout
     while time.monotonic() < stop:
         nodes = tree()
@@ -133,19 +133,42 @@ def verify_storage():
     raise RuntimeError("Playlist not persisted in selected order")
 
 def run():
+    # LaunchServices can report ETIMEDOUT while Safari is still cold-starting.
+    # Warm the browser before requesting navigation, then use a DOM-ready
+    # signal from the page rather than treating the openurl response as proof.
+    subprocess.run(["xcrun","simctl","launch",sim,"com.apple.mobilesafari"], check=False,timeout=90)
+    ready = threading.Event()
+    class FixturePage(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/ready":
+                self.send_response(204)
+                self.end_headers()
+                ready.set()
+            else:
+                super().do_GET()
     root=evidence/"fixture"
     root.mkdir(exist_ok=True)
     (root/"index.html").write_text("""<meta name="viewport" content="width=device-width"><title>Recommendation test</title>
     <style>body { font: 24px system-ui; } a { display:block; padding:12px }</style><h1>Recommendation test</h1>
     <a href="https://www.youtube.com/watch?v=c1UbW3cKGe0">First coffee card</a><br>
-    <a href="https://www.youtube.com/watch?v=zjkBMFhNj_g">Second lecture card</a>""")
-    with http.server.ThreadingHTTPServer(("127.0.0.1",18764),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root))) as server:
+    <a href="https://www.youtube.com/watch?v=zjkBMFhNj_g">Second lecture card</a><script>addEventListener("load",()=>fetch("/ready"))</script>""")
+    with http.server.ThreadingHTTPServer(("127.0.0.1",18764),functools.partial(FixturePage,directory=str(root))) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        subprocess.run(["xcrun","simctl","openurl",sim,"http://127.0.0.1:18764/"],check=True)
-        for _ in range(4):
-            item=wait_for(["Share","First coffee card","Continue","Not Now","Use Safari","Start Browsing"])
-            if item in ("Share","First coffee card"): break
-            wait_for([item],click=True)
+        for attempt in range(4):
+            try:
+                subprocess.run(["xcrun","simctl","openurl",sim,"http://127.0.0.1:18764/"], check=False,timeout=65)
+            except subprocess.TimeoutExpired:
+                pass
+            if ready.wait(15):
+                break
+            nodes=tree()
+            button=next((n for n in nodes if n.get("AXLabel") in
+                         ("Continue","Not Now","Use Safari","Start Browsing") and n.get("type")=="Button"), None)
+            if button: tap(button)
+            elif attempt == 1:
+                subprocess.run(["xcrun","simctl","terminate",sim,"com.apple.mobilesafari"],check=False)
+        else:
+            raise RuntimeError("Mobile Safari did not load the local recommendation page")
         capture("01-safari")
         open_picker()
         wait_for(["Import this page to Home"],click=True)
