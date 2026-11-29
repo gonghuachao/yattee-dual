@@ -459,13 +459,13 @@ struct HomeView: View {
 
     @ViewBuilder
     private var homeContent: some View {
+        #if os(iOS)
+        YouTubeRecommendationShelf()
+        #endif
         #if !os(tvOS)
         if hasVisibleShortcuts {
             shortcutsSection
         }
-        #endif
-        #if os(iOS)
-        YouTubeRecommendationShelf()
         #endif
 
         ForEach(settingsManager?.visibleSections() ?? HomeSectionItem.defaultOrder.filter { HomeSectionItem.defaultVisibility[$0] == true }) { section in

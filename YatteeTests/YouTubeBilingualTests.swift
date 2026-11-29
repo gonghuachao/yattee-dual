@@ -61,7 +61,7 @@ struct YouTubeBilingualTests {
         func response(_ text: String, stop: String = "end_turn") throws -> Data {
             try JSONSerialization.data(withJSONObject: ["stop_reason": stop, "content": [["type": "text", "text": text]]])
         }
-        let content = #"[{"id":1,"text":"咖啡"},{"id":0,"text":"冷萃"}]"#
+        let content = #"{"lines":[{"id":1,"text":"咖啡"},{"id":0,"text":"冷萃"}]}"#
         let output = try SonnetSubtitleTranslation.aligned(response(content), cues: source)
         #expect(output == [Cue(start: 14, end: 88, text: "冷萃"), Cue(start: 90, end: 155, text: "咖啡")])
         #expect(throws: SonnetSubtitleTranslation.Failure.self) {
