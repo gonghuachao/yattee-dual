@@ -35,17 +35,29 @@ def tap(node):
     x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
     axe("tap", "-x", str(round(x)), "-y", str(round(y)))
 
+def visible_text(nodes):
+    screenshot = evidence/"current.png"
+    axe("screenshot", "--output", str(screenshot))
+    rows = json.loads(subprocess.check_output([str(evidence/"read-labels"), str(screenshot)]))
+    frame = next(n["frame"] for n in nodes if n.get("type")=="Application")
+    w, h = frame["width"], frame["height"]
+    return [{"AXLabel": r["label"], "frame": {"x": r["x"]*w, "y": r["y"]*h,
+             "width": r["w"]*w, "height": r["h"]*h}} for r in rows]
+
 def wait_for(options, *, click=False, timeout=35):
     stop = time.monotonic() + timeout
     while time.monotonic() < stop:
         nodes = tree()
-        for option in options:
-            match = next((n for n in nodes if n.get("AXLabel")==option and n.get("enabled") is not False and n.get("frame",{}).get("width",0)>0), None)
-            if match:
-                if click:
-                    print("Tap:", option, flush=True)
-                    tap(match)
-                return option
+        for candidates in (nodes, None):
+            if candidates is None:
+                candidates = visible_text(nodes)
+            for option in options:
+                match = next((n for n in candidates if n.get("AXLabel")==option and n.get("enabled") is not False and n.get("frame",{}).get("width",0)>0), None)
+                if match:
+                    if click:
+                        print("Tap:", option, flush=True)
+                        tap(match)
+                    return option
         time.sleep(.5)
     raise RuntimeError("Missing control: "+repr(options))
 
@@ -55,20 +67,28 @@ def capture(name):
 
 def open_picker():
     wait_for(["Share","Share…","Share Menu"], click=True)
-    for _ in range(9):
+    time.sleep(1)
+    for attempt in range(10):
         nodes=tree()
-        activities = [n for n in nodes if "yattee" in (n.get("AXLabel") or "").lower() and "yattee-fixture" not in (n.get("AXLabel") or "").lower()]
+        candidates = nodes + visible_text(nodes)
+        activities = [n for n in candidates if (n.get("AXLabel") or "").lower().startswith("yattee") and n.get("type")!="Application"]
+        if attempt in (0,4):
+            capture("share-menu-"+str(attempt))
+            print("Share menu:", [n.get("AXLabel") for n in candidates if n.get("AXLabel")],flush=True)
         if activities:
             tap(activities[0])
             return
-        more = next((n for n in nodes if n.get("AXLabel") in ["More","More Apps"]),None)
-        if more:
-            # The app strip scrolls horizontally. A centre outside the popover
-            # can't receive a tap; AXe scrolls until that control is hit-testable.
-            axe("gesture","scroll-left","--until-label",more["AXLabel"],"--max-swipes","3",check=False)
-            axe("tap","--label",more["AXLabel"],check=False)
-        else:
-            axe("gesture","scroll-left",check=False)
+        more = next((n for n in candidates if n.get("AXLabel") in ["More","More Apps","More…"] and n.get("frame",{}).get("width",0)>0),None)
+        if more: tap(more)
+        if not more or attempt % 2:
+            time.sleep(.5)
+            item = next((n for n in candidates if n.get("AXLabel") in ["Messages","Mail","AirDrop","Notes"] and n.get("frame",{}).get("width",0)>0),None)
+            if item:
+                box=item["frame"]
+                y=str(round(box["y"] + box["height"]/2))
+                screen=nodes[0]["frame"]["width"]
+                right=min(screen-20,box["x"]+230)
+                axe("swipe","--start-x",str(round(right)),"--start-y",y,"--end-x",str(round(right-245)),"--end-y",y,check=False)
         time.sleep(.8)
     raise RuntimeError("Yattee share activity unavailable")
 
@@ -86,10 +106,11 @@ def verify_storage():
     raise RuntimeError("Playlist not persisted in selected order")
 
 def run():
+    subprocess.run(["xcrun","swiftc","scripts/simulator-labels.swift","-o",str(evidence/"read-labels")],check=True)
     root=evidence/"fixture"
     root.mkdir(exist_ok=True)
     (root/"index.html").write_text("""<meta name="viewport" content="width=device-width"><title>Recommendation test</title>
-    <h1>Recommendation test</h1>
+    <style>body { font: 24px system-ui; } a { display:block; padding:12px }</style><h1>Recommendation test</h1>
     <a href="https://www.youtube.com/watch?v=c1UbW3cKGe0">First coffee card</a><br>
     <a href="https://www.youtube.com/watch?v=zjkBMFhNj_g">Second lecture card</a>""")
     with http.server.ThreadingHTTPServer(("127.0.0.1",18764),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root))) as server:
