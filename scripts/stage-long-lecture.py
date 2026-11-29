@@ -2,6 +2,7 @@
 import argparse
 import concurrent.futures
 import functools
+import hashlib
 import http.server
 import json
 import re
@@ -19,6 +20,10 @@ DETAILS = f"/api/v1/videos/{VIDEO_ID}"
 CAPTIONS = f"/api/v1/captions/{VIDEO_ID}"
 BLOCK = 2 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
+MIRROR_PATH = f"AndrejKarpathy/[1hr Talk] Intro to Large Language Models [{VIDEO_ID}].mp4"
+MIRROR_URL = "https://huggingface.co/buckets/chr1ce/VideodrData/resolve/" + urllib.parse.quote(MIRROR_PATH)
+MIRROR_SIZE = 139_637_240
+MIRROR_SHA256 = "272b1eafaed2b2adfb4ce7efde29bc4d3e7badd971f6ee4edfa89a1eddbbafeb"
 
 
 def curl(url, *args, timeout=20):
@@ -79,11 +84,63 @@ def download_track(track, dest, deadline):
     print(f"Staged itag {track['itag']}, {total} bytes", flush=True)
 
 
-def prepare(folder):
-    deadline = time.monotonic() + 420
-    details = retry(lambda: json.loads(curl(UPSTREAM + DETAILS)), "lecture metadata", deadline)
-    if details.get("videoId") != VIDEO_ID or int(details["lengthSeconds"]) < 1800:
-        raise ValueError("Wrong source video")
+def movie_duration(file, size):
+    # Read the MP4 movie header without installing a media toolkit on the Xcode runner.
+    end = size
+    while file.tell() + 8 <= end:
+        start = file.tell()
+        length = int.from_bytes(file.read(4), "big")
+        kind = file.read(4)
+        if length == 1:
+            length = int.from_bytes(file.read(8), "big")
+        if length == 0:
+            length = end - start
+        if length < file.tell() - start or start + length > end:
+            break
+        if kind == b"moov":
+            end = start + length
+        elif kind == b"mvhd":
+            version = file.read(1)
+            if version not in (b"\x00", b"\x01"):
+                break
+            width = 4 if version == b"\x00" else 8
+            file.seek(3 + 2 * width, 1)
+            scale = int.from_bytes(file.read(4), "big")
+            ticks = int.from_bytes(file.read(width), "big")
+            if scale:
+                return ticks / scale
+            break
+        else:
+            file.seek(start + length)
+    raise ValueError("Missing MP4 movie header")
+
+
+def stage_mirror(folder, details):
+    # The bucket is mutable. Pin the decoded and inspected AV1/AAC asset by its raw SHA-256.
+    # The bucket's Xet identifier is a different digest from the hash of the downloaded MP4.
+    path = folder / "video.mp4"
+    retry(lambda: curl(MIRROR_URL, "--max-filesize", str(MIRROR_SIZE), "--output", str(path), timeout=120),
+          "public lecture mirror", time.monotonic() + 260)
+    if path.stat().st_size != MIRROR_SIZE:
+        raise ValueError("Incomplete mirrored lecture")
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        duration = movie_duration(file, MIRROR_SIZE)
+        file.seek(0)
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != MIRROR_SHA256 or abs(duration - int(details["lengthSeconds"])) > 1:
+        raise ValueError("Mirrored lecture failed source hash or duration verification")
+    (folder / "audio.m4a").unlink(missing_ok=True)
+    details["adaptiveFormats"] = []
+    details["formatStreams"] = [{
+        "url": BASE + "/video.mp4", "container": "mp4", "encoding": "av1",
+        "type": 'video/mp4; codecs="av01, mp4a.40.2"', "resolution": "1080p", "size": "1920x1080", "fps": 30,
+    }]
+    print(f"Staged verified muxed mirror for {VIDEO_ID}: {MIRROR_SIZE} bytes, {duration:.3f}s", flush=True)
+
+
+def stage_original_media(folder, details, deadline):
     formats = details.get("adaptiveFormats", [])
     video = next((item for item in formats if str(item["itag"]) == "134"), None)
     audio = [item for item in formats if str(item["itag"]) == "140"]
@@ -104,6 +161,19 @@ def prepare(folder):
         details["adaptiveFormats"] = []
         details["formatStreams"] = [muxed]
 
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        jobs = [pool.submit(download_track, item, folder / filename, deadline) for item, filename in selected]
+        for future in jobs:
+            future.result()
+    for item, filename in selected:
+        item["url"] = BASE + "/" + filename
+
+
+def prepare(folder):
+    deadline = time.monotonic() + 420
+    details = retry(lambda: json.loads(curl(UPSTREAM + DETAILS)), "lecture metadata", deadline)
+    if details.get("videoId") != VIDEO_ID or int(details["lengthSeconds"]) < 1800:
+        raise ValueError("Wrong source video")
     en = next(track for track in details["captions"] if track["language_code"].split("-")[0] == "en")
     source = urllib.parse.urljoin(UPSTREAM, en["url"])
     def fetch_captions():
@@ -112,13 +182,12 @@ def prepare(folder):
             raise ValueError("Missing English transcript")
         (folder / "en.vtt").write_bytes(body)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(download_track, item, folder / filename, deadline) for item, filename in selected]
-        jobs.append(pool.submit(retry, fetch_captions, "English captions", deadline))
-        for future in jobs:
-            future.result()
-    for item, filename in selected:
-        item["url"] = BASE + "/" + filename
+    retry(fetch_captions, "English captions", deadline)
+    try:
+        stage_original_media(folder, details, deadline)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Original streams unavailable ({error}). Loading the verified mirror.", flush=True)
+        stage_mirror(folder, details)
     # Reuse the app's phrase boundaries, translation client and timing conversion for a full Chinese track.
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         exe = Path(tmp) / "translate"

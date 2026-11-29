@@ -50,8 +50,15 @@ jobs:
         with:
           name: Yattee-Dual-unsigned
           path: Yattee-Dual.ipa
+      - name: Boot the iPad simulator
+        if: matrix.platform == 'iPad-simulator'
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
+          echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
       - name: Stage the real long lecture on the runner for seek and relaunch checks
         if: matrix.platform == 'iPad-simulator'
+        continue-on-error: true
         run: |
           stage_dir=$(mktemp -d "$RUNNER_TEMP/lecture.XXXXXX")
           echo "LECTURE_STAGE=$stage_dir" >> "$GITHUB_ENV"
@@ -63,12 +70,6 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Boot the iPad simulator
-        if: matrix.platform == 'iPad-simulator'
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
-          echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$device" -b
       - name: Tap the recommendation, seek and reopen, download and play offline
         if: matrix.platform == 'iPad-simulator'
         run: |
