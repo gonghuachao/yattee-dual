@@ -37,7 +37,7 @@ final class BilingualCaptionPlayback {
         message = String(localized: "captions.youtube.unavailable")
     }
 
-    func update(_ next: Selection?, onChange: @escaping @MainActor () -> Void) {
+    func update(_ next: Selection?, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor () -> Void) {
         guard selection != next else { return }
         reset()
         guard let next else { return }
@@ -62,6 +62,7 @@ final class BilingualCaptionPlayback {
                     } else {
                         message = String(localized: "captions.youtube.unavailable")
                     }
+                    if let message { onFailure(message) }
                 }
             }
         }

@@ -22,6 +22,9 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: Check YouTube page import and caption handling
+        if: matrix.platform == 'iPad-simulator'
+        run: node --test scripts/test-youtube-pages.cjs
       - name: Build for iPad
         if: matrix.platform == 'iOS'
         run: xcodebuild -scheme Yattee -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

@@ -1,0 +1,103 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const source = path => fs.readFileSync(path, "utf8");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("only the YouTube home page exports recommendation links", () => {
+    const link = (href, innerText) => ({
+        href, innerText, getClientRects: () => [{}], closest: () => null, getAttribute: () => null
+    });
+    const document = {
+        location: { href: "https://www.youtube.com/" },
+        querySelectorAll: () => [
+            link("/watch?v=a_B-c9d8e7F", "A video"),
+            link("/watch?v=a_B-c9d8e7F", "Duplicate"),
+            link("https://other.example/watch?v=other000000", "External")
+        ]
+    };
+    const context = { URL, document };
+    vm.runInNewContext(source("YatteeShareExtension/YouTubePage.js"), context);
+    const read = () => {
+        let result;
+        context.ExtensionPreprocessingJS.run({ completionFunction: data => { result = data; } });
+        return result;
+    };
+    assert.equal(read().rows.length, 1);
+    assert.equal(read().rows[0].title, "A video");
+    document.location.href += "watch?v=a_B-c9d8e7F";
+    assert.equal(read().url, document.location.href);
+    document.location.href = "https://accounts.google.com/";
+    assert.deepEqual(Object.keys(read()), []);
+});
+
+function element() {
+    return {
+        children: [], style: {}, isConnected: true, remove() {},
+        append(child) { this.children.push(child); },
+        classList: { add() {}, remove() {}, contains: () => false }
+    };
+}
+
+async function watchWithTranslation(status) {
+    const id = "a_B-c9d8e7F";
+    const captionURL = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=en";
+    const player = element();
+    player.clientWidth = 900;
+    const video = { currentTime: 1, closest: () => player };
+    const document = {
+        head: element(), createElement: element, addEventListener() {},
+        getElementById: id => id === "movie_player" ? player : null, querySelector: () => video
+    };
+    const notices = [];
+    const window = {
+        addEventListener() {},
+        webkit: { messageHandlers: { captionStatus: { postMessage: value => notices.push(value) } } },
+        async fetch(url) {
+            const translated = new URL(url).searchParams.has("tlang");
+            const body = { events: [{ tStartMs: 0, dDurationMs: 3000, segs: [{ utf8: translated ? "你好" : "Hello" }] }] };
+            const response = { status: translated ? status : 200, text: async () => JSON.stringify(body) };
+            return { ...response, clone: () => response };
+        }
+    };
+    window.top = window;
+    const english = { languageCode: "en" };
+    const selections = [];
+    player.isSubtitlesOn = () => true;
+    player.getOption = (_, key) => ({ track: english, tracklist: [english], translationLanguages: [{ languageCode: "zh-Hans" }] })[key];
+    player.setOption = (_, key, track) => {
+        selections.push(track);
+        if (track.translationLanguage) window.fetch(captionURL + "&tlang=zh-Hans");
+    };
+    let advance;
+    vm.runInNewContext(source("Yattee/Views/Player/YouTubeWebCaptions.js"), {
+        window, document, URL, Request, XMLHttpRequest: class { open() {} },
+        location: new URL("https://www.youtube.com/watch?v=" + id), setInterval: fn => { advance = fn; }
+    });
+    await window.fetch(captionURL);
+    await tick();
+    advance();
+    await tick();
+    advance();
+    return { player, notices, selections };
+}
+
+test("native YouTube track selection supplies the two timed lines", async () => {
+    const { player, selections } = await watchWithTranslation(200);
+    assert.equal(selections[0].translationLanguage.languageCode, "zh-Hans");
+    const [english, chinese] = player.children.at(-1).children;
+    assert.equal(english.textContent, "Hello");
+    assert.equal(english.style.color, "#ffff00");
+    assert.equal(chinese.textContent, "你好");
+    assert.equal(chinese.style.color, "#ffffff");
+});
+
+test("a real player refusal restores English without retrying the translation", async () => {
+    const { notices, selections } = await watchWithTranslation(429);
+    assert.deepEqual(notices, ["limited"]);
+    assert.equal(selections.length, 2);
+    assert.equal(selections[1].languageCode, "en");
+    assert.equal(selections[1].translationLanguage, undefined);
+});

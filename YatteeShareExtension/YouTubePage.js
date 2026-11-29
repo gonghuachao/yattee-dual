@@ -24,6 +24,14 @@ var ExtensionPreprocessingJS = {
         } else if (official && (page.pathname === "/watch" || /^\/(?:live|shorts|clip)\//.test(page.pathname))) {
             // Safari's share item can lag behind a navigation inside YouTube's web app.
             result.url = page.href;
+            if (page.pathname.startsWith("/clip/")) {
+                const player = document.getElementById("movie_player");
+                const id = player?.getVideoData?.()?.video_id || document.querySelector('meta[itemprop="videoId"]')?.content;
+                const seconds = document.querySelector("video")?.currentTime;
+                if (/^[\w-]{11}$/.test(id || "") && Number.isFinite(seconds) && seconds >= 0) {
+                    result.url = "https://www.youtube.com/watch?v=" + id + "&t=" + Math.floor(seconds);
+                }
+            }
 
         }
         request.completionFunction(result);

@@ -1560,7 +1560,9 @@ final class PlayerService {
            currentCaption != nil || secondaryCaption.isYouTubeTranslation {
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source)
         } else { request = nil }
-        bilingualPlayback.update(request) { [weak self] in self?.applyCurrentSubtitlePair() }
+        bilingualPlayback.update(request, onFailure: { [weak self] message in
+            self?.toastManager?.showInfo(message)
+        }) { [weak self] in self?.applyCurrentSubtitlePair() }
         if let styled = bilingualPlayback.prepared, currentCaption != nil {
             mpv.applySubtitlePair(primary: styled, secondary: nil, embeddedPrimary: nil, tracks: embeddedTracks)
         } else {

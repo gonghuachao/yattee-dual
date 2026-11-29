@@ -2,42 +2,60 @@
 // Leave YouTube's controls, playback, consent and sign-in UI intact.
 (() => {
     if (window.top !== window || !["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) return;
-    let activeVideo = "", sequence = 0, loaded = "", rows = null, panel, originalParent, previousTime = -1;
-    const handled = new Set();
+    let activeVideo = "", loaded = "", rows = null, panel, originalParent, previousTime = -1;
+    const nativeFetch = window.fetch.bind(window);
     const videoID = () => new URL(location.href).searchParams.get("v") || location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1];
     function reset() {
-        sequence++; handled.clear(); rows = null; loaded = ""; previousTime = -1;
+        english=null; chinese=null; askedForChinese=false; blocked=false; originalTrack=null; rows = null; loaded = ""; previousTime = -1;
         panel?.remove(); panel = null;
         originalParent?.classList.remove("yattee-bilingual-active"); originalParent = null;
     }
-    const validTrack = url => {
-        if (url.protocol !== "https:" || !["www.youtube.com","m.youtube.com","youtube.com"].includes(url.hostname) ||
-            url.pathname !== "/api/timedtext" || url.searchParams.get("v") !== activeVideo) return false;
-        return !url.searchParams.has("tlang") && /^en(?:-|$)/i.test(url.searchParams.get("lang") || "");
-    };
-    function cues(json) {
-        return (json.events || []).filter(e => Number.isFinite(e.tStartMs) && Array.isArray(e.segs)).map(e => ({
-            start: e.tStartMs, end: e.tStartMs + (e.dDurationMs || 0),
-            text: e.segs.map(s => s.utf8 || "").join("").replace(/\s+/g, " ").trim()
-        })).filter(c => c.text && c.end > c.start).sort((a,b) => a.start - b.start);
-    }
-    async function requestTracks(raw) {
-        const url = new URL(raw);
-        if (!validTrack(url) || handled.has(activeVideo) || loaded === activeVideo) return;
-        const generation = sequence;
-        handled.add(activeVideo);
-        url.searchParams.set("fmt","json3");
-        const translated = new URL(url); translated.searchParams.set("tlang","zh-Hans");
-        async function fetchCues(u) {
-            const response = await fetch(u, {credentials:"same-origin"});
-            if (!response.ok) throw Error(String(response.status));
-            return cues(await response.json());
+    let english = null, chinese = null, askedForChinese = false, blocked = false, originalTrack = null;
+    function parseResponse(response) {
+        if (typeof response !== "string" || response.length > 6000000) return [];
+        if (response.trimStart().startsWith("{")) {
+            const json = JSON.parse(response);
+            return (json.events || []).filter(e => Number.isFinite(e.tStartMs) && Array.isArray(e.segs)).map(e => ({
+                start: e.tStartMs, end: e.tStartMs + (e.dDurationMs || 0), text: e.segs.map(s => s.utf8 || "").join("")
+            })).filter(c => c.text.trim() && c.end > c.start);
         }
-        try {
-            const [english,chinese] = await Promise.all([fetchCues(url), fetchCues(translated)]);
-            if (sequence !== generation || !english.length || !chinese.some(c => /\p{Script=Han}/u.test(c.text))) return;
-            rows = [english,chinese]; loaded = activeVideo; update();
-        } catch { /* Keep the ordinary player captions available on failure. */ }
+        const xml = new DOMParser().parseFromString(response, "text/xml");
+        return Array.from(xml.querySelectorAll("body p, transcript text")).map(p => {
+            const start = p.hasAttribute("t") ? Number(p.getAttribute("t")) : Number(p.getAttribute("start"))*1000;
+            const duration = p.hasAttribute("d") ? Number(p.getAttribute("d")) : Number(p.getAttribute("dur"))*1000;
+            return {start, end:start+duration, text:p.textContent};
+        }).filter(c => c.text.trim() && c.end > c.start);
+    }
+    function trackRequest(value) {
+        let u;
+        try { u = new URL(value, location.href); } catch { return null; }
+        if (u.protocol !== "https:" || !["www.youtube.com","m.youtube.com","youtube.com"].includes(u.hostname) ||
+            u.pathname !== "/api/timedtext" || u.searchParams.get("v") !== videoID() ||
+            !/^en(?:-|$)/i.test(u.searchParams.get("lang") || "")) return null;
+        return u;
+    }
+    function accept(url, status, body) {
+        if (url.searchParams.get("v") !== videoID()) return;
+        if (activeVideo !== videoID()) { reset(); activeVideo=videoID(); }
+        if (status < 200 || status >= 300 || !body) {
+            if (status===429 || url.searchParams.has("tlang")) {
+                blocked=true;
+                if (url.searchParams.has("tlang") && originalTrack) {
+                    document.getElementById("movie_player")?.setOption?.("captions","track",originalTrack);
+                }
+                window.webkit?.messageHandlers?.captionStatus?.postMessage(status===429 ? "limited" : "unavailable");
+            }
+            return;
+        }
+        let parsed;
+        try { parsed=parseResponse(body); } catch { return; }
+        if (!parsed.length) return;
+        const target=url.searchParams.get("tlang");
+        if (!target) english=parsed;
+        else if (/^zh-(Hans|CN)$/i.test(target) && parsed.some(c=>/\p{Script=Han}/u.test(c.text))) chinese=parsed;
+        if (english && chinese) {
+            rows=[english,chinese]; loaded=activeVideo; update();
+        }
     }
     function current(track, time) {
         let lo = 0, hi = track.length;
@@ -51,13 +69,24 @@
         const player = document.getElementById("movie_player");
         if (!player || !document.querySelector("video")) return;
         // Use the ordinary CC control only when an English caption track is available.
-        if (!handled.has(id) && !loaded) {
-            const tracks = player.getOption?.("captions","tracklist") || [];
-            const english = tracks.find(t => t.languageCode === "en" && t.kind !== "asr") || tracks.find(t => t.languageCode === "en");
-            const selected = player.getOption?.("captions","track");
-            if (english && selected?.languageCode !== "en") player.setOption?.("captions","track", english);
-            if (player.isSubtitlesOn?.() === false && !player.classList.contains("ad-showing")) player.toggleSubtitlesOn?.();
-            for (const r of performance.getEntriesByType("resource").slice(-180)) if (r.name.includes("/api/timedtext?")) requestTracks(r.name);
+        if (!loaded && !blocked && !player.classList.contains("ad-showing")) {
+            const tracks=player.getOption?.("captions","tracklist") || [];
+            const audio=player.getAudioTrack?.()?.captionTracks || [];
+            const en=[...tracks,...audio].find(t=>t.languageCode==="en" && t.kind!=="asr") ||
+                     [...tracks,...audio].find(t=>t.languageCode==="en");
+            const selected=player.getOption?.("captions","track");
+            if (!english && en && selected?.languageCode!=="en") player.setOption?.("captions","track",en);
+            if (player.isSubtitlesOn?.()===false) player.toggleSubtitlesOn?.();
+            if (english && !askedForChinese && (selected?.languageCode==="en" || en)) {
+                const languages=player.getOption?.("captions","translationLanguages") || [];
+                const zh=languages.find(t => /^zh-(Hans|CN)$/i.test(t.languageCode));
+                if (zh) {
+                    askedForChinese=true;
+                    originalTrack={...(selected?.languageCode==="en" ? selected : en)};
+                    delete originalTrack.translationLanguage;
+                    player.setOption("captions","track",{...(selected?.languageCode==="en" ? selected : en),translationLanguage:zh});
+                }
+            }
         }
         update();
     }
@@ -88,11 +117,27 @@
         panel.style.fontSize = Math.max(15,Math.min(44,parent.clientWidth*.022))+"px";
         panel.hidden=!(top || bottom);
     }
-    new PerformanceObserver(list => {
-        const id=videoID();
-        if (id !== activeVideo) { reset(); activeVideo=id; }
-        for (const entry of list.getEntries()) if (entry.name.includes("/api/timedtext?")) requestTracks(entry.name);
-    }).observe({type:"resource",buffered:true});
+    // Read only the caption responses the official player itself requested. Its
+    // own English and Auto-translate controls issue both requests in this session.
+    const xhrOpen=XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open=function(method, value, ...rest) {
+        const result=xhrOpen.call(this,method,value,...rest);
+        const url=trackRequest(value);
+        if (url) this.addEventListener("load",()=>{
+            try {
+                if (this.responseType==="json") accept(url,this.status,JSON.stringify(this.response));
+                else if (!this.responseType || this.responseType==="text") accept(url,this.status,this.responseText);
+                else if (this.responseType==="arraybuffer" && this.response) accept(url,this.status,new TextDecoder().decode(this.response));
+            } catch {}
+        },{once:true});
+        return result;
+    };
+    window.fetch=function(resource,init) {
+        const response=nativeFetch(resource,init);
+        const url=trackRequest(resource instanceof Request ? resource.url : resource);
+        if (url) response.then(async r=>accept(url,r.status,await r.clone().text())).catch(()=>{});
+        return response;
+    };
     document.addEventListener("timeupdate",update,true);
     window.addEventListener("pagehide",reset);
     setInterval(setup,900);

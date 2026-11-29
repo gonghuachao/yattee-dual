@@ -75,13 +75,16 @@ enum YouTubeTranslatedCaptions {
     static func verified(_ text: String, target: String) -> Bool {
         guard text.hasPrefix("WEBVTT"), text.contains("-->") else { return false }
         let header = text.components(separatedBy: .newlines).prefix(while: { !$0.isEmpty })
-        if let line = header.first(where: { $0.lowercased().hasPrefix("language:") }) {
-            let declared = line.dropFirst("language:".count).trimmingCharacters(in: .whitespaces)
-            return DualSubtitlePreferences.languageKey(declared) == DualSubtitlePreferences.languageKey(target)
+        let declared = header.first(where: { $0.lowercased().hasPrefix("language:") })
+            .map { String($0.dropFirst("language:".count)).trimmingCharacters(in: .whitespaces) }
+        let targetKey = DualSubtitlePreferences.languageKey(target)
+        if targetKey.hasPrefix("zh") {
+            if let declared, declared.hasPrefix("zh"), DualSubtitlePreferences.languageKey(declared) != targetKey { return false }
+            let sample = BilingualSubtitleDocument.cues(text).prefix(64)
+            let chinese = sample.filter { $0.text.range(of: #"[\p{Han}]"#, options: .regularExpression) != nil }.count
+            return chinese > 0 && chinese * 2 >= sample.count
         }
-        // A proxy can silently ignore tlang and return exactly the original cues.
-        // An unlabelled response is insufficient to verify the translation.
-        return false
+        return declared.map { DualSubtitlePreferences.languageKey($0) == targetKey } == true
     }
 
     static func fetch(videoID: String, source: Caption, target: String) async throws -> String {
@@ -101,9 +104,7 @@ enum YouTubeTranslatedCaptions {
         let url = try translationURL(html: html, source: source.languageCode, target: target)
         let vtt = try await read(url, session: session, referer: watch)
         // The direct URL comes from YouTube's translatable track list and the selected target.
-        guard verified(vtt, target: target) || (vtt.hasPrefix("WEBVTT") && vtt.contains("-->") &&
-            !vtt.prefix(180).lowercased().contains("language:") && target.hasPrefix("zh") &&
-            vtt.range(of: #"[\p{Han}]"#, options: .regularExpression) != nil) else { throw Failure.invalidCaption }
+        guard verified(vtt, target: target) else { throw Failure.invalidCaption }
         return vtt
     }
 
