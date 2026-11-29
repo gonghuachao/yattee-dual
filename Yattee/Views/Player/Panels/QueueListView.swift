@@ -226,6 +226,9 @@ struct QueueListView: View {
                                 }
                             )
                             .accessibilityIdentifier("queue.upNext.\(queuedVideo.id)")
+                            #if DEBUG && os(iOS) && targetEnvironment(simulator)
+                            .background { QueueRowLayoutAnchor(id: queuedVideo.id) }
+                            #endif
                         }
                         .onMove { source, destination in
                             queueManager?.moveQueueItems(fromOffsets: source, toOffset: destination)
@@ -296,4 +299,22 @@ struct QueueListView: View {
     }
 }
 
+#endif
+
+#if DEBUG && os(iOS) && targetEnvironment(simulator)
+/// Locates the rendered row in the hosted simulator's UIKit hierarchy.
+private struct QueueRowLayoutAnchor: UIViewRepresentable {
+    let id: String
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        view.accessibilityIdentifier = "queue.layout." + id
+    }
+}
 #endif
