@@ -62,32 +62,65 @@ def drag_from_tree(tree, row_ids, attempt):
             # Its trailing bound can include or end just before the handle.
             x = row["x"] + row["width"] + (-20, 20, 32)[attempt % 3]
     print(f"Dragging Up Next at ({x:.0f}, {second_y:.0f}) to y={first_y - 8:.0f}", flush=True)
-    subprocess.run(["axe", "swipe", "--udid", sim, "--start-x", str(round(x)),
+    subprocess.run(["axe", "drag", "--udid", sim, "--start-x", str(round(x)),
                     "--start-y", str(round(second_y)), "--end-x", str(round(x)),
-                    "--end-y", str(round(first_y - 8)), "--duration", "2.2"], check=True, timeout=15)
+                    "--end-y", str(round(first_y - 8)), "--hold", "0.7"], check=True, timeout=12)
+
+
+def wait_for_docs():
+    docs = None
+    while True:
+        if docs is None or not docs.is_dir():
+            try:
+                result = subprocess.run(["xcrun", "simctl", "get_app_container", sim, bundle, "data"],
+                                        capture_output=True, text=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                # The simulator can be busy for minutes during the initial Xcode build.
+                print("Simulator container lookup timed out; waiting for installation", flush=True)
+                continue
+            if result.returncode == 0:
+                docs = Path(result.stdout.strip()) / "Documents"
+        if docs and (docs / "drag-up-next").is_file():
+            return docs
+        time.sleep(1)
+
+
+def capture_queue(tree, stage):
+    (evidence / f"ipad-up-next-{stage}.json").write_text(json.dumps(tree))
+    try:
+        subprocess.run(["xcrun", "simctl", "io", sim, "screenshot",
+                        str(evidence / f"ipad-up-next-{stage}.png")], capture_output=True, timeout=4)
+    except subprocess.TimeoutExpired:
+        pass
+    geometry = []
+    for node, _ in nodes_with_parents(tree):
+        label = node.get("AXLabel") or ""
+        identifier = node.get("AXUniqueId") or ""
+        if ("upcoming" in label.lower() or "reorder" in label.lower()
+                or identifier.startswith("queue.upNext.") or node.get("type") == "Cell"):
+            geometry.append((node.get("type"), label[:100], identifier, node["frame"]))
+    print(f"Up Next AX ({stage}): {json.dumps(geometry[:16])}", flush=True)
 
 
 def main():
-    while True:
-        result = subprocess.run(["xcrun", "simctl", "get_app_container", sim, bundle, "data"],
-                                capture_output=True, text=True, timeout=15)
-        if result.returncode == 0:
-            docs = Path(result.stdout.strip()) / "Documents"
-            if (docs / "drag-up-next").is_file():
-                break
-        time.sleep(1)
-
+    docs = wait_for_docs()
     row_ids = json.loads((docs / "drag-up-next").read_text())
+    print("Hosted test requested a physical Up Next drag", flush=True)
     deadline = time.monotonic() + 65
     attempt = 0
     while time.monotonic() < deadline:
         if (docs / "fullscreen-queue-verified").is_file():
             return
-        result = subprocess.run(["axe", "describe-ui", "--udid", sim], capture_output=True,
-                                text=True, timeout=15)
-        if result.returncode == 0:
+        try:
+            result = subprocess.run(["axe", "describe-ui", "--udid", sim], capture_output=True,
+                                    text=True, timeout=8, check=True)
+            tree = json.loads(result.stdout)
             (evidence / "ipad-up-next.json").write_text(result.stdout)
-            drag_from_tree(json.loads(result.stdout), row_ids, attempt)
+            if attempt in (1, 5, 12):
+                capture_queue(tree, str(attempt))
+            drag_from_tree(tree, row_ids, attempt)
+        except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+            print(f"Simulator input retry {attempt + 1}: {error}", flush=True)
         attempt += 1
         time.sleep(1)
     raise RuntimeError("The iPad did not confirm dragging the second Up Next row above the first")
