@@ -160,7 +160,10 @@ private var runLiveAcceptance: Bool {
         defer {
             if !navigation.youtubeRecommendations.replace(with: saved) { navigation.youtubeRecommendations.clear() }
         }
-        let imported = try JSONEncoder().encode([card])
+        let imported = try JSONEncoder().encode([card,
+            YouTubeRecommendation(id: "zjkBMFhNj_g", title: "Intro to Large Language Models"),
+            YouTubeRecommendation(id: "aircAruvnKk", title: "But what is a neural network?")
+        ])
         try #require(navigation.youtubeRecommendations.replace(with: imported))
         navigation.isPlayerExpanded = false
         navigation.router.popToRoot(.home)
@@ -184,6 +187,7 @@ private var runLiveAcceptance: Bool {
                 }
                 try #require(matching)
                 try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("cold-brew-verified"))
+                try await Task.sleep(for: .seconds(15))
                 return
             }
             try await Task.sleep(for: .milliseconds(200))

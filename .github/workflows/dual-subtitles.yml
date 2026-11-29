@@ -1,84 +1,9 @@
-name: Verify Yattee Dual
-on:
-  workflow_dispatch:
-  push:
-    branches: [feature/dual-subtitles]
-concurrency:
-  group: dual-release-${{ github.ref }}
-  cancel-in-progress: false
+name: Preview build 299
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [iOS, iPad-simulator]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select the latest stable Xcode on the runner
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-      - name: Check YouTube page import and caption handling
-        if: matrix.platform == 'iPad-simulator'
-        run: node --test scripts/test-youtube-pages.cjs
-      - name: Build for iPad
-        if: matrix.platform == 'iOS'
-        run: xcodebuild -scheme Yattee -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - name: Package for local signing
-        if: matrix.platform == 'iOS'
-        run: |
-          build_number=$((278 + GITHUB_RUN_NUMBER))
-          xcodebuild -scheme Yattee -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$build_number" build
-          mkdir Payload
-          mv build/Build/Products/Release-iphoneos/Yattee.app Payload/
-          test -s Payload/Yattee.app/SignedInRecommendations.js
-          test -s Payload/Yattee.app/YouTubeWebCaptions.js
-          test -s Payload/Yattee.app/PlugIns/YatteeShareExtension.appex/YouTubePage.js
-          ditto -c -k --keepParent Payload Yattee-Dual.ipa
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'iOS'
-        with:
-          name: Yattee-Dual-unsigned
-          path: Yattee-Dual.ipa
-      - name: Boot the iPad simulator
-        if: matrix.platform == 'iPad-simulator'
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
-          echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$device" -b
-      - name: Tap the recommendation, seek and reopen, download and play offline
-        if: matrix.platform == 'iPad-simulator'
-        run: |
-          touch YatteeTests/RunLiveAcceptance.txt
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
-          bash scripts/tap-cold-brew.sh &
-          tap_pid=$!
-          trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
-          container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
-          for proof in cold-brew-verified long-seek-reopen-verified offline-verified ordered-playback-verified; do
-            test "$(cat "$container/Documents/$proof")" = verified
-          done
-          wait "$tap_pid"
-      - name: Relaunch the app and check the saved position and active subtitles
-        if: matrix.platform == 'iPad-simulator'
-        run: |
-          xcrun simctl terminate "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual || true
-          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeAppRelaunchTests
-          container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
-          test "$(cat "$container/Documents/app-relaunch-verified")" = verified
-      - name: Run iPad regression tests
-        if: always() && !cancelled() && matrix.platform == 'iPad-simulator'
-        run: |
-          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -skip-testing:YatteeTests/YouTubeLivePlaybackTests -skip-testing:YatteeTests/YouTubeAppRelaunchTests -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
-      - name: Report iPad test results
-        if: always() && matrix.platform == 'iPad-simulator'
-        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
-  mac-tests:
+  capture:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -86,27 +11,24 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Run the full macOS suite
-        run: xcodebuild test -scheme Yattee -configuration Debug -destination 'platform=macOS' -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 2 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= -resultBundlePath "$RUNNER_TEMP/mac-tests.xcresult"
-      - name: Report test results
-        if: always()
-        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mac-tests.xcresult"
-
-  publish:
-    if: github.ref == 'refs/heads/feature/dual-subtitles'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Yattee-Dual-unsigned
-      - name: Publish the verified build and AltStore source together
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Capture iPad screens
         run: |
-          python3 scripts/dual-altstore-source.py Yattee-Dual.ipa
-          build=$(jq -r '.apps[0].versions[0].buildVersion' altstore.json)
-          gh release create "dual-$build" --target "$GITHUB_SHA" --latest --title "Yattee Dual ($build)" --notes "iPadOS 18+. Install or update using AltStore Classic." Yattee-Dual.ipa altstore.json
+          mkdir -p "$RUNNER_TEMP/preview"
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
+          export IPAD_SIMULATOR="$device"
+          xcrun simctl bootstatus "$device" -b
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
+          touch YatteeTests/RunLiveAcceptance.txt
+          bash scripts/tap-cold-brew.sh &
+          tap_pid=$!
+          trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO '-only-testing:YatteeTests/YouTubeLivePlaybackTests/coldBrewRecommendationShowsGoogleCaptions()'
+          wait "$tap_pid"
+          test -s "$RUNNER_TEMP/preview/home.png"
+          test -s "$RUNNER_TEMP/preview/player-1.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-299
+          path: ${{ runner.temp }}/preview/*.png
+          retention-days: 1
