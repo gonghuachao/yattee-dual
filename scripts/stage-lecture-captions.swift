@@ -6,7 +6,9 @@ struct StageLectureCaptions {
     static func main() async throws {
         let input = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
         let cues = GoogleSubtitleTranslation.phrases(input)
-        guard let last = cues.last, last.end > 180_000 else { throw URLError(.cannotDecodeContentData) }
+        guard let duration = Double(CommandLine.arguments[3]),
+              let firstCue = cues.first, firstCue.start < 6_000, let last = cues.last,
+              Double(last.end) / 100 >= duration * 0.9 else { throw URLError(.cannotDecodeContentData) }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         var segments: [TranscriptSegment] = []
@@ -37,6 +39,6 @@ struct StageLectureCaptions {
         let vtt = YouTubeTimedTranscript(segments: segments).vtt()
         guard YouTubeTranslatedCaptions.verified(vtt, target: "zh-Hans") else { throw URLError(.cannotDecodeContentData) }
         try vtt.write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8)
-        print("Staged \(segments.count) translated lecture cues")
+        print("Staged \(segments.count) translated cues")
     }
 }

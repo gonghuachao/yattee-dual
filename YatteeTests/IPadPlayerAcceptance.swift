@@ -20,7 +20,7 @@ enum IPadPlayerAcceptance {
         let player = app.playerService
         let settings = app.settingsManager
         let navigation = app.navigationCoordinator
-        let movie = try #require(Bundle(for: IPadPlayerFixture.self).url(forResource: "SubtitleBackdrop", withExtension: "mp4"))
+        let movie = try #require(Bundle(for: IPadPlayerFixture.self).url(forResource: "SeekColors", withExtension: "mp4"))
         let stream = Yattee.Stream(url: movie, format: "mp4")
         let first = Video.metadataUnavailable(for: "queueOpen01", title: "Opening video")
         let second = Video.metadataUnavailable(for: "queueOpen02", title: "Current video")
@@ -197,6 +197,13 @@ enum IPadPlayerAcceptance {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
+        }
+        if !condition() {
+            let app = AppEnvironment.shared
+            let state = app.playerService.state
+            let nav = app.navigationCoordinator
+            print("Queue check: \(action); id=\(state.currentVideo?.id.videoID ?? "nil") time=\(state.currentTime) playback=\(state.playbackState) error=\(state.errorMessage ?? "none")")
+            print("Queue layout: expanded=\(nav.isPlayerExpanded) defaults=\(nav.hasAppliedPanelDefaultVisibility) portraitPanel=\(nav.isPortraitPanelVisible) landscapePanel=\(app.settingsManager.landscapeDetailsPanelVisible) wide=\(nav.isWideScreenLayoutActive) panscan=\(nav.pinchPanscan)")
         }
         try #require(condition(), "\(action)")
     }

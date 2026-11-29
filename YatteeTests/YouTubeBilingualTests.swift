@@ -226,31 +226,47 @@ private final class BilingualFixture: NSObject {}
 private var runLiveAcceptance: Bool {
     Bundle(for: BilingualFixture.self).url(forResource: "RunLiveAcceptance", withExtension: "txt") != nil
 }
-// Both hosted processes resolve the real lecture through the same runner-local Invidious response.
-@MainActor private func useStagedLecture(in app: AppEnvironment) -> @MainActor () -> Void {
+private let stagedSource = URL(string: "http://127.0.0.1:18765")!
+
+private func coldBrewSource() async -> URL {
+    let metadata = stagedSource.appendingPathComponent("api/v1/videos/c1UbW3cKGe0")
+    var request = URLRequest(url: metadata, timeoutInterval: 3)
+    request.httpMethod = "HEAD"
+    if let (_, response) = try? await URLSession.shared.data(for: request),
+       (response as? HTTPURLResponse)?.statusCode == 200 {
+        print("Cold Brew source: runner-staged original media and transcript")
+        return stagedSource
+    }
+    print("Cold Brew source: live public Invidious")
+    return URL(string: "https://yt.chocolatemoo53.com")!
+}
+
+@MainActor private func useSource(_ url: URL, in app: AppEnvironment) -> @MainActor () -> Void {
     let manager = app.instancesManager
     let enabled = manager.enabledInstances
     for source in enabled { manager.toggleEnabled(source) }
-    let staged = Instance(type: .invidious, url: URL(string: "http://127.0.0.1:18765")!)
-    manager.add(staged)
+    let source = Instance(type: .invidious, url: url)
+    manager.add(source)
     let sponsors = app.settingsManager.sponsorBlockEnabled
     let dislikes = app.settingsManager.returnYouTubeDislikeEnabled
     app.settingsManager.sponsorBlockEnabled = false
     app.settingsManager.returnYouTubeDislikeEnabled = false
     return {
         app.playerService.stop()
-        manager.remove(staged)
+        manager.remove(source)
         for source in enabled { manager.toggleEnabled(source) }
         app.settingsManager.sponsorBlockEnabled = sponsors
         app.settingsManager.returnYouTubeDislikeEnabled = dislikes
     }
 }
 
-@Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
+@Suite("iPad system playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeSystemPlaybackTests {
     @MainActor @Test func seekUpdatesDisplayedVideoWhileAudioContinues() async throws {
         try await IPadPlaybackRegression.checkSeekAndAutomaticPiP()
     }
+}
 
+@Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test func playerOpensFullscreenAndReordersUpNext() async throws {
         try await IPadPlayerAcceptance.checkFullscreenAndQueueDrag()
     }
@@ -259,12 +275,9 @@ private var runLiveAcceptance: Bool {
     func coldBrewRecommendationShowsBilingualCaptions() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
-        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
-        app.instancesManager.add(instance)
-        defer {
-            player.stop()
-            app.instancesManager.remove(instance)
-        }
+        let sourceURL = await coldBrewSource()
+        let restore = useSource(sourceURL, in: app)
+        defer { restore() }
         let resume = app.settingsManager.resumeAction
         app.settingsManager.resumeAction = .startFromBeginning
         defer { app.settingsManager.resumeAction = resume }
@@ -295,6 +308,10 @@ private var runLiveAcceptance: Bool {
                let displayed = await backend.displayedSubtitleText(), !displayed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let shownAt = player.state.currentTime
                 let source = try #require(player.currentCaption)
+                if sourceURL == stagedSource {
+                    try #require(player.state.currentStream?.url.host == sourceURL.host)
+                    try #require(source.url.absoluteURL.host == sourceURL.host)
+                }
                 let file = try #require(player.bilingualPlayback.prepared?.url)
                 try #require(source.baseLanguageCode == "en")
                 try #require(player.secondaryCaption.map { DualSubtitlePreferences.languageKey($0.languageCode) } == "zh-Hans")
@@ -343,7 +360,7 @@ private var runLiveAcceptance: Bool {
     func longRecommendationSeekAndReopen() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
-        let restore = useStagedLecture(in: app)
+        let restore = useSource(stagedSource, in: app)
         defer { restore() }
         let watch = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
 
@@ -399,7 +416,7 @@ private var runLiveAcceptance: Bool {
     @MainActor @Test
     func downloadColdBrewThenPlayLocally() async throws {
         let app = AppEnvironment.shared
-        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
+        let instance = Instance(type: .invidious, url: await coldBrewSource())
         let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold Brew")
         let manager = app.downloadManager
         defer { app.playerService.stop() }
@@ -532,7 +549,7 @@ private var runLiveAcceptance: Bool {
         let proof = try String(contentsOf: URL.documentsDirectory.appendingPathComponent("long-last-position"), encoding: .utf8).split(separator: " ")
         try #require(proof.count == 2 && String(proof[0]) != String(ProcessInfo.processInfo.processIdentifier))
         let t = try #require(Double(proof[1]))
-        let restore = useStagedLecture(in: app)
+        let restore = useSource(stagedSource, in: app)
         defer { restore() }
         let url = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
         app.navigationCoordinator.openYouTubeRecommendation(url, in: app)

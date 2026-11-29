@@ -1,4 +1,4 @@
-"""Stage the public lecture once and serve it to both simulator test processes."""
+"""Stage authentic public videos and their captions for hosted iPad playback tests."""
 import argparse
 import concurrent.futures
 import functools
@@ -13,11 +13,10 @@ import urllib.parse
 from pathlib import Path
 
 VIDEO_ID = "zjkBMFhNj_g"
+COLD_BREW_ID = "c1UbW3cKGe0"
 UPSTREAM = "https://yt.chocolatemoo53.com"
 PORT = 18765
 BASE = f"http://127.0.0.1:{PORT}"
-DETAILS = f"/api/v1/videos/{VIDEO_ID}"
-CAPTIONS = f"/api/v1/captions/{VIDEO_ID}"
 BLOCK = 2 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 MIRROR_PATH = f"AndrejKarpathy/[1hr Talk] Intro to Large Language Models [{VIDEO_ID}].mp4"
@@ -140,7 +139,7 @@ def stage_mirror(folder, details):
     print(f"Staged verified muxed mirror for {VIDEO_ID}: {MIRROR_SIZE} bytes, {duration:.3f}s", flush=True)
 
 
-def stage_original_media(folder, details, deadline):
+def stage_original_media(folder, details, deadline, media_prefix):
     formats = details.get("adaptiveFormats", [])
     video = next((item for item in formats if str(item["itag"]) == "134"), None)
     audio = [item for item in formats if str(item["itag"]) == "140"]
@@ -166,13 +165,15 @@ def stage_original_media(folder, details, deadline):
         for future in jobs:
             future.result()
     for item, filename in selected:
-        item["url"] = BASE + "/" + filename
+        item["url"] = BASE + media_prefix + "/" + filename
 
 
-def prepare(folder):
+def prepare_video(folder, video_id, translator):
+    folder.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 420
-    details = retry(lambda: json.loads(curl(UPSTREAM + DETAILS)), "lecture metadata", deadline)
-    if details.get("videoId") != VIDEO_ID or int(details["lengthSeconds"]) < 1800:
+    details = retry(lambda: json.loads(curl(f"{UPSTREAM}/api/v1/videos/{video_id}")), f"{video_id} metadata", deadline)
+    duration = int(details["lengthSeconds"])
+    if details.get("videoId") != video_id or (video_id == VIDEO_ID and duration < 1800) or duration <= 0:
         raise ValueError("Wrong source video")
     en = next(track for track in details["captions"] if track["language_code"].split("-")[0] == "en")
     source = urllib.parse.urljoin(UPSTREAM, en["url"])
@@ -184,11 +185,26 @@ def prepare(folder):
 
     retry(fetch_captions, "English captions", deadline)
     try:
-        stage_original_media(folder, details, deadline)
+        stage_original_media(folder, details, deadline, "" if video_id == VIDEO_ID else "/" + video_id)
     except (OSError, ValueError, RuntimeError) as error:
+        if video_id != VIDEO_ID:
+            raise
         print(f"Original streams unavailable ({error}). Loading the verified mirror.", flush=True)
         stage_mirror(folder, details)
-    # Reuse the app's phrase boundaries, translation client and timing conversion for a full Chinese track.
+    # Match the full opening and closing transcript against this video's duration.
+    subprocess.run([translator, folder / "en.vtt", folder / "zh.vtt", str(duration)], check=True, timeout=240)
+    captions = f"/api/v1/captions/{video_id}"
+    details["captions"] = [
+        dict(en, url=captions + "?lang=en"),
+        {"label": "Simplified Chinese (Google translation)", "language_code": "zh-Hans", "url": captions + "?lang=zh-Hans"},
+    ]
+    for key in ["dashUrl", "hlsUrl", "storyboards", "recommendedVideos"]:
+        details.pop(key, None)
+    (folder / "details.json").write_text(json.dumps(details), encoding="utf-8")
+    print(f"Ready: {details['title']}, {details['lengthSeconds']} seconds", flush=True)
+
+
+def prepare(folder):
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         exe = Path(tmp) / "translate"
         source_files = [ROOT / "scripts/stage-lecture-captions.swift"]
@@ -197,15 +213,11 @@ def prepare(folder):
         source_files += [ROOT / f"Yattee/Models/{name}.swift" for name in ["Caption", "DualSubtitlePreferences"]]
         source_files += sorted((ROOT / "Yattee/ThirdParty/YouTubeTranscript").glob("*.swift"))
         subprocess.run(["xcrun", "swiftc", "-swift-version", "6", *source_files, "-o", exe], check=True, timeout=90)
-        subprocess.run([exe, folder / "en.vtt", folder / "zh.vtt"], check=True, timeout=240)
-    details["captions"] = [
-        dict(en, url=CAPTIONS + "?lang=en"),
-        {"label": "Simplified Chinese (Google translation)", "language_code": "zh-Hans", "url": CAPTIONS + "?lang=zh-Hans"},
-    ]
-    for key in ["dashUrl", "hlsUrl", "storyboards", "recommendedVideos"]:
-        details.pop(key, None)
-    (folder / "details.json").write_text(json.dumps(details), encoding="utf-8")
-    print(f"Ready: {details['title']}, {details['lengthSeconds']} seconds", flush=True)
+        prepare_video(folder, VIDEO_ID, exe)
+        try:
+            prepare_video(folder / COLD_BREW_ID, COLD_BREW_ID, exe)
+        except (OSError, ValueError, RuntimeError, LookupError, subprocess.SubprocessError) as error:
+            print(f"Could not stage cold brew ({error}). Its tests will request the public source.", flush=True)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -221,15 +233,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def respond(self, send_body):
         request = urllib.parse.urlsplit(self.path)
-        paths = {DETAILS: ("details.json", "application/json"), "/health": ("details.json", "application/json"),
-                 "/video.mp4": ("video.mp4", "video/mp4"), "/audio.m4a": ("audio.m4a", "audio/mp4")}
-        if request.path in (CAPTIONS, "/companion" + CAPTIONS):
+        paths = {"/health": ("details.json", "application/json")}
+        caption_folders = {}
+        for video_id in (VIDEO_ID, COLD_BREW_ID):
+            prefix = "" if video_id == VIDEO_ID else video_id + "/"
+            paths[f"/api/v1/videos/{video_id}"] = (prefix + "details.json", "application/json")
+            for asset, mime in (("video.mp4", "video/mp4"), ("audio.m4a", "audio/mp4")):
+                paths["/" + prefix + asset] = (prefix + asset, mime)
+            for route in ("/api/v1/captions/", "/companion/api/v1/captions/"):
+                caption_folders[route + video_id] = prefix
+        if request.path in caption_folders:
             query = urllib.parse.parse_qs(request.query)
             lang = query.get("tlang", query.get("lang", ["en"]))[0]
             if lang not in ("zh-Hans", "en"):
                 self.send_error(404)
                 return
-            name, mime = ("zh.vtt" if lang == "zh-Hans" else "en.vtt"), "text/vtt; charset=utf-8"
+            name, mime = caption_folders[request.path] + ("zh.vtt" if lang == "zh-Hans" else "en.vtt"), "text/vtt; charset=utf-8"
         elif request.path in paths:
             name, mime = paths[request.path]
         else:
