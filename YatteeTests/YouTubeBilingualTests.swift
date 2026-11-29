@@ -288,6 +288,61 @@ private final class BilingualFixture: NSObject {}
         }
         Issue.record("Bilingual download never reached completion")
     }
+
+    @MainActor @Test func editedPlaylistAdvancesWithLocalCaptions() async throws {
+        let app = AppEnvironment.shared
+        let downloads = app.downloadManager
+        let player = app.playerService
+        let data = app.dataManager
+        let list = data.createPlaylist(title: "Offline sequence test")
+        let movie = try #require(Bundle(for: BilingualFixture.self).url(forResource: "SubtitleBackdrop", withExtension: "mp4"))
+        let folder = downloads.downloadsDirectory()
+        let english = "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nEnglish.\n"
+        let chinese = "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\n中文字幕。\n"
+        let ass = try BilingualSubtitleDocument.render(primary: english, secondary: chinese)
+        var files: [URL] = []
+        var ids: [UUID] = []
+        defer {
+            player.stop()
+            downloads.completedDownloads.removeAll { ids.contains($0.id) }
+            data.deletePlaylist(list)
+            for file in files { try? FileManager.default.removeItem(at: file) }
+        }
+        for id in ["testClip0001", "testClip0002"] {
+            let video = Video.metadataUnavailable(for: id, title: id)
+            data.addToPlaylist(video, playlist: list)
+            var item = Download(video: video, quality: "360p", formatID: "mp4", streamURL: movie)
+            let local = folder.appendingPathComponent(item.id.uuidString + ".mp4")
+            let subtitle = folder.appendingPathComponent(item.id.uuidString + "_en-zh.ass")
+            files += [local, subtitle]
+            try FileManager.default.copyItem(at: movie, to: local)
+            try ass.write(to: subtitle, atomically: true, encoding: .utf8)
+            item.localVideoPath = local.lastPathComponent
+            item.localCaptionPath = subtitle.lastPathComponent
+            item.status = .completed
+            downloads.completedDownloads.append(item)
+            ids.append(item.id)
+        }
+        data.reorderPlaylist(list, itemIDs: list.sortedItems.reversed().map(\.id))
+        let ordered = list.sortedItems.map { $0.toVideo() }
+        app.queueManager.playFromList(videos: ordered, index: 0, queueSource: nil)
+        for video in ordered {
+            let deadline = Date().addingTimeInterval(45)
+            var started = false
+            while Date() < deadline {
+                if player.state.currentVideo?.id == video.id,
+                   player.state.currentStream?.url.isFileURL == true, player.state.currentTime > 0.1,
+                   player.embeddedTracks.contains(where: { $0.isSelected && $0.externalFilename?.hasSuffix("_en-zh.ass") == true }) {
+                    started = true
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try #require(started, "Expected the next local video and its subtitle track")
+            if video.id == ordered.first?.id { app.navigationCoordinator.isPlayerExpanded = false }
+        }
+        try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("ordered-playback-verified"))
+    }
 }
 
 @Suite("iPad app relaunch") struct YouTubeAppRelaunchTests {
