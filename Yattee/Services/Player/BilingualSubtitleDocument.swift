@@ -11,7 +11,7 @@ import CoreText
 enum BilingualSubtitleDocument {
     struct Cue: Sendable { let start: Int; let end: Int; let text: String }
 
-    static func cues(_ input: String, freshRollingLines: Bool = false) -> [Cue] {
+    static func cues(_ input: String, wordTiming: Bool = false) -> [Cue] {
         func timestamp(_ text: Substring) -> Int? {
             let pieces = text.replacingOccurrences(of: ",", with: ".").split(separator: ":")
             guard (2...3).contains(pieces.count) else { return nil }
@@ -23,22 +23,47 @@ enum BilingualSubtitleDocument {
             guard seconds < 2_000_000 else { return nil }
             return Int((seconds * 100).rounded())
         }
-        let lines = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        return lines.components(separatedBy: "\n\n").compactMap { block in
-            let rows = block.components(separatedBy: "\n")
-            guard let i = rows.firstIndex(where: { $0.contains("-->") }) else { return nil }
-            let times = rows[i].split(whereSeparator: \.isWhitespace)
-            guard times.count >= 3, times[1] == "-->", let start = timestamp(times[0]), let end = timestamp(times[2]), end > start else { return nil }
-            let content = rows.dropFirst(i + 1)
-            // In YouTube rolling ASR cues only the timestamped line has new words.
-            let fresh = freshRollingLines ? content.last(where: { $0.contains("<c>") }) : nil
-            let text = (fresh ?? content.joined(separator: " "))
-                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        func plain(_ text: String) -> String {
+            text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
                 .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
                 .replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return text.isEmpty ? nil : Cue(start: start, end: end, text: text)
-        }.sorted { $0.start < $1.start }
+        }
+        let marks = #/<(\d{2}:\d{2}:\d{2}\.\d{3})>/#
+        let lines = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var result: [Cue] = []
+        var previousLine = ""
+        for block in lines.components(separatedBy: "\n\n") {
+            let rows = block.components(separatedBy: "\n")
+            guard let i = rows.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let times = rows[i].split(whereSeparator: \.isWhitespace)
+            guard times.count >= 3, times[1] == "-->", let start = timestamp(times[0]), let end = timestamp(times[2]), end > start else { continue }
+            let content = rows.dropFirst(i + 1)
+            if wordTiming, let fresh = content.last(where: { $0.firstMatch(of: marks) != nil }) {
+                // The other line repeats the previous ASR cue. Keep only the newly spoken words.
+                var from = fresh.startIndex, at = start
+                for mark in fresh.matches(of: marks) {
+                    guard let next = timestamp(mark.1), next >= at, next <= end else { continue }
+                    let text = plain(String(fresh[from..<mark.range.lowerBound]))
+                    if !text.isEmpty { result.append(Cue(start: at, end: max(at + 1, next), text: text)) }
+                    from = mark.range.upperBound
+                    at = next
+                }
+                let last = plain(String(fresh[from...]))
+                if !last.isEmpty { result.append(Cue(start: at, end: max(at + 1, end), text: last)) }
+                previousLine = plain(fresh)
+            } else {
+                let text = plain(content.joined(separator: " "))
+                guard !text.isEmpty else { continue }
+                if wordTiming && text == previousLine, let last = result.last, abs(start - last.end) <= 12 {
+                    result[result.count - 1] = Cue(start: last.start, end: max(last.end, end), text: last.text)
+                } else {
+                    result.append(Cue(start: start, end: end, text: text))
+                }
+                previousLine = text
+            }
+        }
+        return result.sorted { $0.start < $1.start }
     }
 
     private static func lines(_ text: String, font: CTFont) -> [(String, Int)] {

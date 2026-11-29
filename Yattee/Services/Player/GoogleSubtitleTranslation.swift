@@ -9,24 +9,16 @@ enum GoogleSubtitleTranslation {
     enum Failure: Error { case unavailable, invalidResponse }
 
     static func phrases(_ original: String) -> [Cue] {
-        let cues = BilingualSubtitleDocument.cues(original, freshRollingLines: true)
+        let cues = BilingualSubtitleDocument.cues(original, wordTiming: true)
         var result: [Cue] = []
-        var previousText = ""
         for cue in cues {
-            if let last = result.last, cue.start >= last.start, cue.start <= last.end + 12 {
-                if cue.text == previousText {
-                    result[result.count - 1] = Cue(start: last.start, end: max(last.end, cue.end), text: last.text)
-                    continue
-                }
-                if cue.end - last.start <= 650, last.text.count + cue.text.count < 180,
-                   !last.text.hasSuffix("."), !last.text.hasSuffix("?"), !last.text.hasSuffix("!") {
-                    result[result.count - 1] = Cue(start: last.start, end: max(last.end, cue.end), text: last.text + " " + cue.text)
-                    previousText = cue.text
-                    continue
-                }
+            if let last = result.last, cue.start >= last.start, cue.start <= last.end + 35,
+               cue.end - last.start <= 620, last.text.count + cue.text.count < 115,
+               let ending = last.text.last, !".!?,;:".contains(ending) {
+                result[result.count - 1] = Cue(start: last.start, end: max(last.end, cue.end), text: last.text + " " + cue.text)
+            } else {
+                result.append(cue)
             }
-            result.append(cue)
-            previousText = cue.text
         }
         return result
     }
