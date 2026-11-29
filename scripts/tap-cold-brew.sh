@@ -15,7 +15,12 @@ while true; do
     fi
     if (( offline == 0 )) && test -f "$container/Documents/tap-completed-download"; then
         item=$(cat "$container/Documents/tap-completed-download")
-        if axe tap --udid "$IPAD_SIMULATOR" --id "download.play.$item"; then offline=1; fi
+        if axe tap --udid "$IPAD_SIMULATOR" --id "download.play.$item"; then
+            offline=1
+            sleep 3
+            axe describe-ui --udid "$IPAD_SIMULATOR" > "$RUNNER_TEMP/after-download-tap.json"
+            jq -c '[.. | objects | .AXLabel? | strings | select(length>0)] | unique' "$RUNNER_TEMP/after-download-tap.json"
+        fi
     fi
     if (( coffee && offline )); then exit 0; fi
     sleep 1

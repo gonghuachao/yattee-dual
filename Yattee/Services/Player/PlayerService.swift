@@ -363,7 +363,7 @@ final class PlayerService {
         // (will be set later if this video has captions)
         currentCaption = nil
         secondaryCaption = nil
-        if captionVideoID != video.id || stream == nil {
+        if captionVideoID != video.id || stream == nil || stream?.url.isFileURL == true {
             availableCaptions = []
         }
         captionVideoID = video.id

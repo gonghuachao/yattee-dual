@@ -359,8 +359,9 @@ private var runLiveAcceptance: Bool {
                     player.state.setCurrentVideo(card.video, stream: .init(url: URL(string: "https://offline.invalid/video")!, format: "mp4"))
                     player.state.setPlaybackState(.buffering)
                     app.navigationCoordinator.isPlayerExpanded = false
-                    app.navigationCoordinator.router.popToRoot(.downloads)
-                    app.navigationCoordinator.router.select(.downloads)
+                    app.navigationCoordinator.router.popToRoot(.home)
+                    app.navigationCoordinator.router.select(.home)
+                    app.navigationCoordinator.navigate(to: .downloads)
                     let tapRequest = URL.documentsDirectory.appendingPathComponent("tap-completed-download")
                     try Data(download.id.uuidString.utf8).write(to: tapRequest, options: .atomic)
                     var sought = false
@@ -383,6 +384,9 @@ private var runLiveAcceptance: Bool {
                         }
                         try await Task.sleep(for: .milliseconds(150))
                     }
+                    let state = player.state
+                    let selectedTracks = player.embeddedTracks.filter(\.isSelected).map { $0.externalFilename.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "embedded" }
+                    print("Offline diagnostic: state=\(state.playbackState), position=\(state.currentTime), sought=\(sought), video=\(state.currentStream?.url.lastPathComponent ?? "nil") expected=\(files.stream.url.lastPathComponent), audio=\(state.currentAudioStream?.url.lastPathComponent ?? "nil") expected=\(files.audioStream?.url.lastPathComponent ?? "nil"), selected=\(selectedTracks), expected subtitle=\(captions.lastPathComponent)")
                     Issue.record("Local playback failed to advance with its saved bilingual track: \(player.state.errorMessage ?? "no player error")")
                     return
                 }
