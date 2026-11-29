@@ -5,6 +5,9 @@ app=com.gonghuachao.yattee.dual
 tap() {
     for _ in {1..18}; do
         if axe tap --udid "$sim" --label "$1" >/dev/null 2>&1; then return 0; fi
+        if [[ "$1" == "Import from Safari" ]]; then
+            axe tap --udid "$sim" --label Open >/dev/null 2>&1 || true
+        fi
         sleep 1
     done
     axe describe-ui --udid "$sim" >&2
