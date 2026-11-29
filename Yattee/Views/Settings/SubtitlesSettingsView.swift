@@ -325,6 +325,9 @@ struct SubtitlesSettingsView: View {
 private struct DualSubtitleSettingsSection: View {
     @Environment(\.appEnvironment) private var appEnvironment
     @Bindable var manager: SettingsManager
+    @State private var draftKey = ""
+    @State private var hasKey = false
+    @State private var keyError = false
 
     private static let languages = (AudioSection.languageCodes.filter { $0 != "zh" } + ["zh-Hans", "zh-Hant"])
         .map { (code: $0, name: Locale.current.localizedString(forIdentifier: $0) ?? $0) }
@@ -336,8 +339,35 @@ private struct DualSubtitleSettingsSection: View {
             if manager.dualSubtitlePreferences.enabled {
                 languagePicker("settings.subtitles.dual.primary", selection: $manager.dualSubtitlePreferences.primaryLanguage)
                 languagePicker("settings.subtitles.dual.secondary", selection: $manager.dualSubtitlePreferences.secondaryLanguage)
+                Toggle("captions.sonnet.toggle", isOn: Binding(get: { manager.dualSubtitlePreferences.useSonnet == true },
+                                                               set: { manager.dualSubtitlePreferences.useSonnet = $0 }))
+                    .disabled(!hasKey)
+                Text("captions.sonnet.detail").font(.footnote).foregroundStyle(.secondary)
+                if hasKey {
+                    Button(String(localized: "captions.sonnet.remove"), role: .destructive) {
+                        let store = SonnetSubtitleTranslation.store
+                        let account = SonnetSubtitleTranslation.account
+                        store.delete(key: account)
+                        hasKey = store.value(forKey: account) != nil
+                        keyError = hasKey
+                        if !hasKey { manager.dualSubtitlePreferences.useSonnet = false }
+                    }
+                } else {
+                    SecureField(String(localized: "captions.sonnet.key"), text: $draftKey)
+                        .autocorrectionDisabled()
+                    Button(String(localized: "captions.sonnet.save")) {
+                        let key = draftKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { return }
+                        hasKey = SonnetSubtitleTranslation.store.set(key, forKey: SonnetSubtitleTranslation.account, synchronizable: false) == 0
+                        keyError = !hasKey
+                        if hasKey { draftKey = "" }
+                    }.disabled(draftKey.isEmpty)
+                }
+                if keyError { Text("captions.sonnet.keyError").foregroundStyle(.red) }
             }
         }
+        .onAppear { hasKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account) != nil }
+        .onDisappear { draftKey = "" }
         .onChange(of: manager.dualSubtitlePreferences) { _, _ in
             appEnvironment?.playerService.applySubtitlePreferences()
         }

@@ -18,6 +18,14 @@ struct RecommendationActions: View {
 
     var body: some View {
         Menu {
+            if app.queueManager.isQueueEnabled {
+                Button { app.queueManager.playNext(video) } label: {
+                    Label("video.context.playNext", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { app.queueManager.addToQueue(video) } label: {
+                    Label("video.context.addToQueue", systemImage: "text.append")
+                }
+            }
             LaterAndOfflineActions(video: video, app: app)
             let data = app.dataManager
             let bookmarked = data.isBookmarked(videoID: video.id.videoID)
@@ -64,7 +72,8 @@ struct LaterAndOfflineActions: View {
         do {
             try await app.downloadManager.autoEnqueue(video, preferredQuality: quality == .ask ? .hd720p : quality,
                 preferredAudioLanguage: app.settingsManager.preferredAudioLanguage, preferredSubtitlesLanguage: nil,
-                includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true)
+                includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true,
+                useSonnet: app.settingsManager.dualSubtitlePreferences.useSonnet == true)
             if app.downloadManager.downloadedVideoIDs.contains(video.id) {
                 app.toastManager.showSuccess(String(localized: "offline.ready"))
             }

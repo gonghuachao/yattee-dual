@@ -26,6 +26,12 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     var isTranslation: Bool { url.scheme == "yattee-translation" }
     var isGoogleTranslation: Bool { isTranslation && url.host == "google" }
 
+    var isSonnetTranslation: Bool { isTranslation && url.host == "sonnet" }
+
+    static func sonnetTranslation(target: String) -> Caption {
+        Caption(label: "Claude Sonnet", languageCode: target, url: URL(string: "yattee-translation://sonnet")!)
+    }
+
     static func googleTranslation(target: String) -> Caption {
         Caption(label: String(localized: "captions.google.label"), languageCode: target,
                 url: URL(string: "yattee-translation://google")!)

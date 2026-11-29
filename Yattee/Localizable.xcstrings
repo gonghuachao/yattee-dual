@@ -1,6 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "home.youtube.selectVideos" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Select videos"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "选择视频"}}}},
+    "home.youtube.openSafari" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open YouTube Home in Safari"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 Safari 打开 YouTube 首页"}}}},
+    "home.youtube.safariSteps" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In your signed-in Safari, share the YouTube home page to Yattee Dual to bring these recommendations here."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "在已登录的 Safari 里，把 YouTube 首页分享到 Yattee Dual，即可在这里点播或多选。"}}}},
+    "home.youtube.confirmImport" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use these Safari recommendations for your Home?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "把这批 Safari 推荐放到首页？"}}}},
+    "captions.sonnet.toggle" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Translate English captions with Claude Sonnet"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "用 Claude Sonnet 翻译英文字幕"}}}},
+    "captions.sonnet.detail" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "When enabled, English captions are sent to Anthropic in batches for playback and bilingual downloads. Usage is billed to your API account."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "开启后，播放或下载双语视频时会分批发送英文字幕给 Anthropic，使用费用计入你的 API 账户。"}}}},
+    "captions.sonnet.key" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Anthropic API key"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Anthropic API 密钥"}}}},
+    "captions.sonnet.save" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save key on this device"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "保存到本机钥匙串"}}}},
+    "captions.sonnet.remove" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Remove API key"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除 API 密钥"}}}},
+    "captions.sonnet.keyError" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Could not update the keychain."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "未能更新钥匙串。"}}}},
+    "captions.sonnet.loading" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Translating with Claude Sonnet…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude Sonnet 正在翻译…"}}}},
+    "captions.sonnet.unavailable" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Claude Sonnet translation is unavailable. Check the key, credit and connection."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude Sonnet 暂时不可用，请检查密钥、余额和网络。"}}}},
     "library.playlistDestination" : {
   "localizations": {
     "en": {

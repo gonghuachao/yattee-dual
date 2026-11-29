@@ -53,6 +53,7 @@ final class BilingualCaptionPlayback {
         guard let prepared, prepared.url.standardizedFileURL == url.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: prepared.url)
         self.prepared = nil
+        if selection?.secondary.isSonnetTranslation == true { message = String(localized: "captions.sonnet.unavailable"); return }
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
@@ -62,7 +63,7 @@ final class BilingualCaptionPlayback {
         guard let next else { return }
         selection = next
         self.cacheAllowed = cacheAllowed
-        if next.secondary.isGoogleTranslation {
+        if next.secondary.isGoogleTranslation || next.secondary.isSonnetTranslation {
             guard next.source.pickedFileName == nil, ["http", "https"].contains(next.source.url.scheme),
                   DualSubtitlePreferences.languageKey(next.source.languageCode) == "en",
                   DualSubtitlePreferences.languageKey(next.secondary.languageCode) == "zh-Hans" else {
@@ -70,12 +71,16 @@ final class BilingualCaptionPlayback {
                 if let message { onFailure(message) }
                 return
             }
-            message = String(localized: "captions.google.loading")
+            let sonnet = next.secondary.isSonnetTranslation
+            message = sonnet ? String(localized: "captions.sonnet.loading") : String(localized: "captions.google.loading")
             let session = URLSession(configuration: .ephemeral)
-            let key = [next.videoID, next.source.languageCode, next.source.label, next.secondary.languageCode].joined(separator: "\n")
+            let key = [sonnet ? SonnetSubtitleTranslation.model : "google-phrases-v2", next.videoID, next.source.languageCode, next.source.label, next.secondary.languageCode].joined(separator: "\n")
             google = GoogleCaptionWindow(key: key, cache: cacheAllowed ? cache : nil, source: {
                 try await Self.readCaption(next.source, session: session)
-            }, translate: { try await GoogleSubtitleTranslation.translate($0, session: session) })
+            }, translate: { batch in
+                if sonnet { return try await SonnetSubtitleTranslation.translate(batch, session: session) }
+                return try await GoogleSubtitleTranslation.translate(batch, session: session)
+            })
             change = onChange
             failure = onFailure
             follow(position)
@@ -119,7 +124,7 @@ final class BilingualCaptionPlayback {
             } catch {
                 guard !Task.isCancelled, self.selection == selection else { return }
                 retryAfter = Date().addingTimeInterval(30)
-                let notice = String(localized: "captions.google.unavailable")
+                let notice = selection.secondary.isSonnetTranslation ? String(localized: "captions.sonnet.unavailable") : String(localized: "captions.google.unavailable")
                 if message != notice { failure?(notice) }
                 message = notice
             }

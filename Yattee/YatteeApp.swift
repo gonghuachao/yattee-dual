@@ -25,6 +25,8 @@ extension URL: @retroactive Identifiable {
 @main
 struct YatteeApp: App {
     #if os(iOS)
+    @State private var externalHomeImport: Data?
+    @State private var confirmHomeImport = false
     @State private var externalPlaylistDraft: SafariPlaylistDraft?
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
@@ -89,8 +91,20 @@ struct YatteeApp: App {
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 #endif
                 #if os(iOS)
+                .alert(String(localized: "home.youtube.confirmImport"), isPresented: $confirmHomeImport) {
+                    Button(String(localized: "common.cancel"), role: .cancel) { externalHomeImport = nil }
+                    Button(String(localized: "home.youtube.import")) {
+                        defer { externalHomeImport = nil }
+                        guard let data = externalHomeImport, !appEnvironment.settingsManager.incognitoModeEnabled else { return }
+                        let navigation = appEnvironment.navigationCoordinator
+                        if navigation.youtubeRecommendations.replace(with: data, fromSafari: true) {
+                            navigation.router.popToRoot(.home)
+                            navigation.router.select(.home)
+                        }
+                    }
+                }
                 .sheet(item: $externalPlaylistDraft) { draft in
-                    RecommendationPlaylistEditor(app: appEnvironment, videos: draft.rows.map(\.video), returnToFeed: true)
+                    RecommendationPlaylistEditor(app: appEnvironment, videos: draft.rows.map(\.video))
                 }
                 #endif
                 .onOpenURL { url in
@@ -110,10 +124,18 @@ struct YatteeApp: App {
                     }
                     if URLRouter.isAppScheme(url.scheme), url.host == "recommended-home" {
                         let navigation = appEnvironment.navigationCoordinator
-                        guard navigation.personalHomePresented, !appEnvironment.settingsManager.incognitoModeEnabled else { return }
+                        guard !appEnvironment.settingsManager.incognitoModeEnabled else { return }
                         let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "rows" }?.value ?? ""
-                        navigation.personalHomePresented = false
-                        navigation.personalHomeImportEmpty = !navigation.youtubeRecommendations.replace(with: Data(raw.utf8))
+                        let data = Data(raw.utf8)
+                        if navigation.personalHomePresented {
+                            navigation.personalHomePresented = false
+                            navigation.personalHomeImportEmpty = !navigation.youtubeRecommendations.replace(with: data, fromSafari: true)
+                        } else if !YouTubeRecommendation.decode(data).isEmpty {
+                            externalHomeImport = data
+                            confirmHomeImport = true
+                        } else {
+                            navigation.personalHomeImportEmpty = true
+                        }
                         return
                     }
                     if URLRouter.isAppScheme(url.scheme), url.host == "open",

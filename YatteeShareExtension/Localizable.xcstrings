@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "safari.continueInApp": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue in Yattee Dual"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在 Yattee Dual 中继续"}}}},
     "safari.cancel": {
       "localizations": {
         "en": {

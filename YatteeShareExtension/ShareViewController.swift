@@ -61,7 +61,7 @@ class ShareViewController: UIViewController {
         components.scheme = "yattee-dual"
         components.host = host
         components.queryItems = [.init(name: "rows", value: String(decoding: data, as: UTF8.self))]
-        if let target = components.url { deliver(target) }
+        if let target = components.url { deliver(target, safariFallback: true) }
     }
 
     private func showRecommendations(_ rows: [SharedRecommendation]) {
@@ -143,31 +143,40 @@ class ShareViewController: UIViewController {
         deliver(yatteeURL)
     }
 
-    private func deliver(_ target: URL) {
-        openURLViaApplication(target)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.close()
+    private func deliver(_ target: URL, safariFallback: Bool = false) {
+        openURLViaApplication(target) { [weak self] opened in
+            guard let self else { return }
+            guard !opened, safariFallback else { close(); return }
+            // Safari can refuse an app launch from the extension. Give the person
+            // a normal link on their current page, keeping the chosen rows intact.
+            let result = NSExtensionItem()
+            let arguments = ["url": target.absoluteString, "label": String(localized: "safari.continueInApp")]
+            let info = [NSExtensionJavaScriptFinalizeArgumentKey: arguments] as NSDictionary
+            result.attachments = [NSItemProvider(item: info, typeIdentifier: UTType.propertyList.identifier)]
+            extensionContext?.completeRequest(returningItems: [result])
         }
     }
 
-    private func openURLViaApplication(_ url: URL) {
+    private func openURLViaApplication(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
         let sharedSelector = NSSelectorFromString("sharedApplication")
 
         guard let appClass = NSClassFromString("UIApplication") as? NSObject.Type,
               appClass.responds(to: sharedSelector),
               let shared = appClass.perform(sharedSelector)?.takeUnretainedValue() else {
+            completion(false)
             return
         }
 
         typealias OpenURLMethod = @convention(c) (AnyObject, Selector, URL, [UIApplication.OpenExternalURLOptionsKey: Any], ((Bool) -> Void)?) -> Void
 
         let openSelector = NSSelectorFromString("openURL:options:completionHandler:")
-        guard shared.responds(to: openSelector) else { return }
+        guard shared.responds(to: openSelector) else { completion(false); return }
 
         let methodIMP = shared.method(for: openSelector)
         let method = unsafeBitCast(methodIMP, to: OpenURLMethod.self)
-        method(shared, openSelector, url, [:], nil)
+        method(shared, openSelector, url, [:]) { opened in
+            Task { @MainActor in completion(opened) }
+        }
     }
 
     private func close() {

@@ -8,7 +8,7 @@
 import Foundation
 
 enum OfflineBilingualCaptions {
-    static func document(captions: [Caption], session: URLSession) async throws -> String {
+    static func document(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool) async throws -> String {
         guard let english = DualSubtitlePreferences.match("en", in: captions) else {
             throw DownloadError.downloadFailed(String(localized: "offline.noEnglish"))
         }
@@ -17,14 +17,19 @@ enum OfflineBilingualCaptions {
             return try YouTubeTimedTranscript.webVTT(raw, language: caption.languageCode)
         }
         let original = try await read(english)
-        if let chinese = DualSubtitlePreferences.match("zh-Hans", in: captions),
+        if !useSonnet, let chinese = DualSubtitlePreferences.match("zh-Hans", in: captions),
            let subtitle = try? await read(chinese), YouTubeTranslatedCaptions.verified(subtitle, target: "zh-Hans") {
             return try BilingualSubtitleDocument.render(primary: original, secondary: subtitle)
         }
+        if !useSonnet, let chinese = try? await YouTubeTranslatedCaptions.fetch(videoID: videoID, source: english, target: "zh-Hans") {
+            return try BilingualSubtitleDocument.render(primary: original, secondary: chinese)
+        }
+        try Task.checkCancellation()
         let cues = GoogleSubtitleTranslation.phrases(original)
         guard !cues.isEmpty else { throw DownloadError.downloadFailed(String(localized: "offline.noEnglish")) }
         let translated = try await translateBatches(cues) { batch in
-            try await GoogleSubtitleTranslation.translate(batch, session: session)
+            if useSonnet { return try await SonnetSubtitleTranslation.translate(batch, session: session) }
+            return try await GoogleSubtitleTranslation.translate(batch, session: session)
         }
         return try BilingualSubtitleDocument.render(primary: cues, secondary: translated)
     }

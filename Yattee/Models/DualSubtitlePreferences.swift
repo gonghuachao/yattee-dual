@@ -8,6 +8,7 @@
 import Foundation
 
 struct DualSubtitlePreferences: Codable, Hashable, Sendable {
+    var useSonnet: Bool? // Missing in preferences saved before Sonnet support.
     var enabled = true
     var primaryLanguage = "en"
     var secondaryLanguage = "zh-Hans"

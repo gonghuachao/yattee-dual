@@ -29,13 +29,17 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable {
 @Observable @MainActor
 final class YouTubeRecommendationStore {
     private static let key = "personalYouTubeHomeRecommendations"
+    private static let safariKey = "personalYouTubeHomeFromSafari"
+    private(set) var fromSafari = UserDefaults.standard.bool(forKey: safariKey)
     private(set) var revision = 0
     private(set) var rows = YouTubeRecommendation.decode(UserDefaults.standard.data(forKey: key) ?? Data())
 
-    func replace(with data: Data) -> Bool {
+    func replace(with data: Data, fromSafari: Bool = false) -> Bool {
         let imported = YouTubeRecommendation.decode(data)
         guard !imported.isEmpty, let encoded = try? JSONEncoder().encode(imported) else { return false }
         revision += 1
+        self.fromSafari = fromSafari
+        UserDefaults.standard.set(fromSafari, forKey: Self.safariKey)
         rows = imported
         UserDefaults.standard.set(encoded, forKey: Self.key)
         return true
@@ -43,6 +47,8 @@ final class YouTubeRecommendationStore {
 
     func clear() {
         revision += 1
+        fromSafari = false
+        UserDefaults.standard.removeObject(forKey: Self.safariKey)
         rows = []
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
@@ -53,6 +59,8 @@ struct YouTubeRecommendationShelf: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("openPersonalYouTubeHomeOnLaunch") private var refreshOnOpen = true
     @State private var selecting = false
+    @State private var selectionSnapshot: [YouTubeRecommendation] = []
+    @Environment(\.openURL) private var openURL
     @State private var picked: [YouTubeRecommendation] = []
     @State private var editingList = false
     @State private var accountPage = false
@@ -64,7 +72,7 @@ struct YouTubeRecommendationShelf: View {
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad, let environment, !environment.settingsManager.incognitoModeEnabled {
             let navigation = environment.navigationCoordinator
-            let rows = navigation.youtubeRecommendations.rows
+            let rows = selecting ? selectionSnapshot : navigation.youtubeRecommendations.rows
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("home.youtube.recommendations").font(.headline)
@@ -74,10 +82,16 @@ struct YouTubeRecommendationShelf: View {
                         Button(String(localized: "common.cancel")) { selecting = false; picked = [] }
                         Button(String(localized: "library.arrange")) { editingList = true }.disabled(picked.isEmpty)
                     } else {
+                        if !rows.isEmpty {
+                            Button {
+                                selectionSnapshot = rows
+                                picked = []
+                                selecting = true
+                            } label: {
+                                Label("home.youtube.selectVideos", systemImage: "checklist")
+                            }.buttonStyle(.bordered)
+                        }
                         Menu {
-                            if !rows.isEmpty {
-                                Button(String(localized: "library.create")) { picked = []; selecting = true }
-                            }
                             Button(String(localized: "library.watchLater")) {
                                 let list = environment.dataManager.watchLaterPlaylist()
                                 navigation.router.push(.playlist(.local(list.id, title: list.title)))
@@ -86,9 +100,12 @@ struct YouTubeRecommendationShelf: View {
                             Button(String(localized: "tabs.bookmarks")) { navigation.router.push(.bookmarks) }
                             Button(String(localized: "tabs.downloads")) { navigation.router.push(.downloads) }
                             Divider()
-                            Button(String(localized: "home.youtube.refresh")) { refreshID += 1 }
+                            Button(String(localized: "home.youtube.refresh")) {
+                                if navigation.youtubeRecommendations.fromSafari { openSafari() }
+                                else { refreshID += 1 }
+                            }
                             Button(String(localized: "home.youtube.connect")) { accountPage = true }
-                            Button(String(localized: "home.youtube.import")) { navigation.personalHomePresented = true }
+                            Button(String(localized: "home.youtube.import")) { openSafari() }
                             Button(String(localized: "home.youtube.clear"), role: .destructive) {
                                 lastAttempt = .now
                                 navigation.youtubeRecommendations.clear()
@@ -98,8 +115,11 @@ struct YouTubeRecommendationShelf: View {
                     }
                 }
                 if rows.isEmpty {
+                    Button(String(localized: "home.youtube.openSafari")) {
+                        openSafari()
+                    }.buttonStyle(.borderedProminent)
+                    Text("home.youtube.safariSteps").font(.footnote).foregroundStyle(.secondary)
                     Button(String(localized: "home.youtube.connect")) { accountPage = true }
-                        .buttonStyle(.borderedProminent)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
                         ForEach(rows) { row in
@@ -143,6 +163,7 @@ struct YouTubeRecommendationShelf: View {
             .task(id: RefreshRequest(number: refreshID, active: phase == .active && !selecting && !editingList && !accountPage && !navigation.personalHomePresented && !navigation.isPlayerExpanded && navigation.router.selection == .home, automatic: refreshOnOpen)) {
                 guard phase == .active, !selecting, !editingList, !accountPage, !navigation.personalHomePresented, !navigation.isPlayerExpanded, navigation.router.selection == .home else { return }
                 let manual = refreshID != 0 && refreshID != lastManualRequest
+                guard !navigation.youtubeRecommendations.fromSafari else { return }
                 guard manual || (refreshOnOpen && (lastAttempt?.timeIntervalSinceNow ?? -.infinity) < -600) else { return }
                 lastManualRequest = refreshID
                 lastAttempt = .now
@@ -160,7 +181,7 @@ struct YouTubeRecommendationShelf: View {
             .sheet(isPresented: $accountPage, onDismiss: {
                 if importAfterDismiss {
                     importAfterDismiss = false
-                    navigation.personalHomePresented = true
+                    openSafari()
                 }
             }) {
                 YouTubeFeedConnection { data in
@@ -176,6 +197,10 @@ struct YouTubeRecommendationShelf: View {
             }
         }
     }
+    private func openSafari() {
+        if let url = URL(string: "https://www.youtube.com/") { openURL(url) }
+    }
+
     @State private var lastManualRequest = 0
     @State private var importAfterDismiss = false
     private struct RefreshRequest: Equatable { let number: Int; let active: Bool; let automatic: Bool }

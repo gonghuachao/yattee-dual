@@ -161,3 +161,31 @@ test("Safari playlist selection keeps scrolled-into-view cards in the shared sna
     assert.equal(snapshot[0].title, "Video 180");
     assert.equal(snapshot[6].title, "Video 186");
 });
+
+test("mobile thumbnail with duration text takes the title from its own card", () => {
+    const card = { querySelector: () => ({textContent: "Cold brew at home"}) };
+    const link = { href: "/watch?v=a_B-c9d8e7F", innerText: "12:01",
+        getAttribute: () => null, getClientRects: () => [{}], closest: selector => selector.startsWith("[hidden]") ? null : card };
+    const location = new URL("https://m.youtube.com/");
+    const doc = { location, querySelectorAll: () => [link] };
+    const ctx = { URL, document: doc, location, window: { ytcfg: { get: () => true } } };
+    vm.runInNewContext(source("YatteeShareExtension/YouTubePage.js"), ctx);
+    let shared;
+    ctx.ExtensionPreprocessingJS.run({ completionFunction: result => { shared = result; } });
+    assert.equal(shared.rows[0].title, "Cold brew at home");
+    assert.equal(JSON.parse(vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), ctx))[0].title, shared.rows[0].title);
+});
+
+test("Safari fallback preserves the chosen order and only offers a playlist or home link", () => {
+    const links = [];
+    const doc = { location: { href: "https://www.youtube.com/" }, getElementById: () => null,
+        createElement: () => ({ style: {} }), body: { append: element => links.push(element) } };
+    const ctx = { URL, document: doc };
+    vm.runInNewContext(source("YatteeShareExtension/YouTubePage.js"), ctx);
+    const target = new URL("yattee-dual://recommendation-playlist");
+    target.searchParams.set("rows", JSON.stringify([{id:"b_B-c9d8e7F",title:"B"},{id:"a_B-c9d8e7F",title:"A"}]));
+    ctx.ExtensionPreprocessingJS.finalize({url: "https://example.com/", label: "unrelated"});
+    ctx.ExtensionPreprocessingJS.finalize({url: target.href, label: "Continue"});
+    assert.equal(links.length, 1);
+    assert.equal(links[0].href, target.href);
+});

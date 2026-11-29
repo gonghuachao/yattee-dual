@@ -15,9 +15,9 @@ enum BilingualSubtitleDocument {
         if let fontURL,
            let descriptors = CTFontManagerCreateFontDescriptorsFromURL(fontURL as CFURL) as? [CTFontDescriptor],
            let first = descriptors.first {
-            return CTFontCreateWithFontDescriptor(first, 28, nil)
+            return CTFontCreateWithFontDescriptor(first, 39, nil)
         }
-        return CTFontCreateWithName("PingFangSC-Regular" as CFString, 28, nil)
+        return CTFontCreateWithName("PingFangSC-Regular" as CFString, 39, nil)
     }
 
     struct Cue: Codable, Equatable, Sendable { let start: Int; let end: Int; let text: String }
@@ -111,13 +111,13 @@ enum BilingualSubtitleDocument {
         ScaledBorderAndShadow: yes
         [V4+ Styles]
         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-        Style: Base,Helvetica Neue,28,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1
+        Style: Base,Helvetica Neue,34,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1
         [Events]
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         """
         let boundaries = Set((a + b).flatMap { [$0.start, $0.end] }).sorted()
-        let latin = CTFontCreateWithName("Helvetica Neue" as CFString, 28, nil)
+        let latin = CTFontCreateWithName("Helvetica Neue" as CFString, 34, nil)
         let chineseFont = makeChineseFont()
         func time(_ n: Int) -> String { String(format: "%d:%02d:%02d.%02d", n / 360000, n / 6000 % 60, n / 100 % 60, n % 100) }
         var i = 0, j = 0
@@ -128,14 +128,14 @@ enum BilingualSubtitleDocument {
             let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chineseFont) : []
             let rows = upper + lower
             guard let width = rows.map(\.1).max() else { continue }
-            let w = width + 48, h = rows.count * 39 + 20, r = 15, k = 7
+            let w = width + 48, h = rows.count * 44 + 22, r = 15, k = 7
             let x = 640 - w / 2, y = 706 - h
             let path = "m \(r) 0 l \(w-r) 0 b \(w-k) 0 \(w) \(k) \(w) \(r) l \(w) \(h-r) b \(w) \(h-k) \(w-k) \(h) \(w-r) \(h) l \(r) \(h) b \(k) \(h) 0 \(h-k) 0 \(h-r) l 0 \(r) b 0 \(k) \(k) 0 \(r) 0"
             let columns = "\(time(start)),\(time(end)),Base,,0,0,0,,"
             output += "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
             for (index, row) in rows.enumerated() {
-                let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\c&HFFFFFF&"
-                output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + 10 + index * 39))\(style)}\(row.0)\n"
+                let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\fs39\\c&HFFFFFF&"
+                output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + 8 + index * 44))\(style)}\(row.0)\n"
             }
         }
         return output

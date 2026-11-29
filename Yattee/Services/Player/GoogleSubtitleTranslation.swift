@@ -13,8 +13,8 @@ enum GoogleSubtitleTranslation {
         var result: [Cue] = []
         for cue in cues {
             if let last = result.last, cue.start >= last.start, cue.start <= last.end + 35,
-               cue.end - last.start <= 620, last.text.count + cue.text.count < 115,
-               let ending = last.text.last, !".!?,;:".contains(ending) {
+               cue.end - last.start <= 850, last.text.count + cue.text.count < 150,
+               let ending = last.text.last, !".!?;".contains(ending) {
                 result[result.count - 1] = Cue(start: last.start, end: max(last.end, cue.end), text: last.text + " " + cue.text)
             } else {
                 result.append(cue)

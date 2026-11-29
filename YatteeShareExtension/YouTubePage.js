@@ -15,7 +15,10 @@ var ExtensionPreprocessingJS = {
                 if (!["www.youtube.com", "youtube.com", "m.youtube.com"].includes(url.hostname)) continue;
                 const id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/(?:shorts|live)\/([\w-]{11})\/?$/.exec(url.pathname)?.[1];
                 if (!id || !/^[\w-]{11}$/.test(id) || seen.has(id)) continue;
-                const title = (link.getAttribute("title") || link.innerText || link.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+                const card = link.closest("yt-lockup-view-model, ytm-lockup-view-model, ytd-rich-item-renderer, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-media-item");
+                const heading = card?.querySelector?.("h3, [role=heading], #video-title, .yt-lockup-metadata-view-model__title");
+                const candidates = [heading?.textContent, link.getAttribute("title"), link.innerText, link.getAttribute("aria-label"), link.querySelector?.("img")?.alt];
+                const title = candidates.map(value => (value || "").trim().replace(/\s+/g, " ")).find(value => value && !/^[\d: ]+$/.test(value));
                 if (!title || /^[\d: ]+$/.test(title)) continue;
                 seen.add(id);
                 const rect = link.getBoundingClientRect?.();
@@ -38,5 +41,19 @@ var ExtensionPreprocessingJS = {
 
         }
         request.completionFunction(result);
+    },
+    finalize: function (args) {
+        const page = new URL(document.location.href);
+        if (page.protocol !== "https:" || !["youtube.com", "www.youtube.com", "m.youtube.com"].includes(page.hostname) || page.pathname !== "/") return;
+        let target;
+        try { target = new URL(args.url); } catch { return; }
+        if (target.protocol !== "yattee-dual:" || !["recommendation-playlist", "recommended-home"].includes(target.host)) return;
+        document.getElementById("yattee-open-selection")?.remove();
+        const link = document.createElement("a");
+        link.id = "yattee-open-selection";
+        link.href = target.href;
+        link.textContent = args.label;
+        link.style.cssText = "position:fixed;bottom:8%;left:50%;transform:translateX(-50%);z-index:2147483647;padding:14px 22px;border-radius:14px;background:#176cd1;color:white;font:600 18px system-ui;text-decoration:none";
+        document.body.append(link);
     }
 };

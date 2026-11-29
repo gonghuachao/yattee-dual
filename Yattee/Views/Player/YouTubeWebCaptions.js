@@ -130,11 +130,13 @@
         }
         const time = Math.round(video.currentTime*1000);
         if (parent.classList.contains("ad-showing")) { panel.hidden = true; previousTime=-1; return; }
+        const height = Math.min(video.clientHeight || parent.clientWidth * 9 / 16,
+            video.videoWidth && video.videoHeight ? parent.clientWidth * video.videoHeight / video.videoWidth : parent.clientWidth * 9 / 16);
+        panel.style.fontSize = Math.max(15, height * .042) + "px";
         if (time === previousTime) return;
         previousTime = time;
         const top=current(rows[0], time), bottom=current(rows[1], time);
         panel.children[0].textContent=top; panel.children[1].textContent=bottom;
-        panel.style.fontSize = Math.max(15,Math.min(44,parent.clientWidth*.022))+"px";
         panel.hidden=!(top || bottom);
     }
     // Read only the caption responses the official player itself requested. Its

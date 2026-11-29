@@ -81,16 +81,21 @@ final class PlayerService {
         return currentCaption ?? DualSubtitlePreferences.match(settingsManager.dualSubtitlePreferences.primaryLanguage, in: availableCaptions)
     }
 
+    private var automaticallySelectedSecondary = false
+
     var secondaryCaptionOptions: [Caption] {
         var options = DualSubtitlePreferences.secondaryOptions(in: availableCaptions, primary: currentCaption)
         if let target = settingsManager?.dualSubtitlePreferences.secondaryLanguage,
            let source = translationSource, source.pickedFileName == nil, !source.url.isFileURL,
            DualSubtitlePreferences.languageKey(source.languageCode) != DualSubtitlePreferences.languageKey(target) {
+            options.append(.youtubeTranslation(target: target))
             if DualSubtitlePreferences.languageKey(source.languageCode) == "en",
                DualSubtitlePreferences.languageKey(target) == "zh-Hans" {
+                if settingsManager?.dualSubtitlePreferences.useSonnet == true {
+                    options.insert(.sonnetTranslation(target: target), at: 0)
+                }
                 options.append(.googleTranslation(target: target))
             }
-            options.append(.youtubeTranslation(target: target))
         }
         return options
     }
@@ -1540,7 +1545,9 @@ final class PlayerService {
             let preferences = settingsManager.dualSubtitlePreferences
             desiredEmbeddedSubtitleTrackID = nil
             currentCaption = DualSubtitlePreferences.match(preferences.primaryLanguage, in: availableCaptions)
-            secondaryCaption = DualSubtitlePreferences.match(preferences.secondaryLanguage, in: secondaryCaptionOptions)
+            automaticallySelectedSecondary = true
+            secondaryCaption = secondaryCaptionOptions.first(where: { $0.isSonnetTranslation })
+                ?? DualSubtitlePreferences.match(preferences.secondaryLanguage, in: secondaryCaptionOptions)
             applyCurrentSubtitlePair()
         } else {
             bilingualPlayback.reset()
@@ -1558,6 +1565,7 @@ final class PlayerService {
 
     func selectSecondaryCaption(_ caption: Caption?) {
         guard usesDualSubtitles, caption.map(secondaryCaptionOptions.contains) ?? true else { return }
+        automaticallySelectedSecondary = false
         secondaryCaption = caption
         applyCurrentSubtitlePair()
     }
@@ -1570,7 +1578,12 @@ final class PlayerService {
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source)
         } else { request = nil }
         bilingualPlayback.update(request, position: state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false, onFailure: { [weak self] message in
-            self?.toastManager?.showInfo(message)
+            guard let self else { return }
+            if automaticallySelectedSecondary, secondaryCaption?.url.host == "secondary",
+               let fallback = secondaryCaptionOptions.first(where: { $0.isGoogleTranslation }) {
+                secondaryCaption = fallback
+                applyCurrentSubtitlePair()
+            } else { toastManager?.showInfo(message) }
         }) { [weak self] in self?.applyCurrentSubtitlePair() }
         if let styled = bilingualPlayback.prepared, currentCaption != nil {
             mpv.applySubtitlePair(primary: styled, secondary: nil, embeddedPrimary: nil, tracks: embeddedTracks)

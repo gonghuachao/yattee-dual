@@ -13,6 +13,8 @@ struct QualitySelectorView: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.appEnvironment) var appEnvironment
 
+    @State var hasSonnetKey = false
+
     // MARK: - Properties
 
     let streams: [Stream]

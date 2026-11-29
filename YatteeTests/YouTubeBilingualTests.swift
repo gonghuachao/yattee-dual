@@ -47,12 +47,29 @@ struct YouTubeBilingualTests {
         #expect(!YouTubeTranslatedCaptions.verified(ignored, target: "zh-Hans"))
     }
 
-    @Test func prefersPublishedChineseThenGoogleForEnglishVideos() {
+    @Test func prefersPublishedChineseThenFirstTranslationOption() {
         let google = Caption.googleTranslation(target: "zh-Hans")
         let youtube = Caption.youtubeTranslation(target: "zh-Hans")
         let native = Caption(label: "Chinese (auto-generated)", languageCode: "zh-Hans", url: URL(string: "https://example.org/zh")!)
-        #expect(DualSubtitlePreferences.match("zh-Hans", in: [google, youtube]) == google)
+        #expect(DualSubtitlePreferences.match("zh-Hans", in: [youtube, google]) == youtube)
         #expect(DualSubtitlePreferences.match("zh-Hans", in: [google, native, youtube]) == native)
+    }
+
+    @Test func sonnetMatchesIDsAndRejectsDuplicateOrTruncatedCues() throws {
+        typealias Cue = BilingualSubtitleDocument.Cue
+        let source = [Cue(start: 14, end: 88, text: "Cold"), Cue(start: 90, end: 155, text: "brew")][...]
+        func response(_ text: String, stop: String = "end_turn") throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["stop_reason": stop, "content": [["type": "text", "text": text]]])
+        }
+        let content = #"[{"id":1,"text":"咖啡"},{"id":0,"text":"冷萃"}]"#
+        let output = try SonnetSubtitleTranslation.aligned(response(content), cues: source)
+        #expect(output == [Cue(start: 14, end: 88, text: "冷萃"), Cue(start: 90, end: 155, text: "咖啡")])
+        #expect(throws: SonnetSubtitleTranslation.Failure.self) {
+            try SonnetSubtitleTranslation.aligned(response(content, stop: "max_tokens"), cues: source)
+        }
+        #expect(throws: SonnetSubtitleTranslation.Failure.self) {
+            try SonnetSubtitleTranslation.aligned(response(content.replacingOccurrences(of: "1", with: "0")), cues: source)
+        }
     }
 
     @Test func rollingCaptionsTranslateFreshWordsOnceWithOriginalTimes() {
@@ -202,7 +219,7 @@ private var runLiveAcceptance: Bool {
 }
 @Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test
-    func coldBrewRecommendationShowsGoogleCaptions() async throws {
+    func coldBrewRecommendationShowsBilingualCaptions() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
         let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
@@ -227,7 +244,7 @@ private var runLiveAcceptance: Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(80))
         while ContinuousClock.now < deadline {
             if player.state.currentTime >= 1.52, player.currentCaption?.languageCode == "en",
-               player.secondaryCaption?.isGoogleTranslation == true,
+               player.secondaryCaption.map({ DualSubtitlePreferences.languageKey($0.languageCode) == "zh-Hans" }) == true,
                let file = player.bilingualPlayback.prepared?.url,
                player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) {
                 let document = try String(contentsOf: file, encoding: .utf8)
