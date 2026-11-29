@@ -1,6 +1,11 @@
 name: Verify Yattee Dual
 on:
   workflow_dispatch:
+    inputs:
+      safari_only:
+        description: Run just the Safari extension and playlist UI check
+        type: boolean
+        default: false
   push:
     branches: [feature/dual-subtitles]
 concurrency:
@@ -10,6 +15,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: inputs.safari_only != true
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
@@ -93,6 +99,7 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
           echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
+          echo "SAFARI_XCODE=$(xcodebuild -version | tail -1 | tr -d ' ')" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" || true
           python3 - <<'PY'
           from pathlib import Path
@@ -103,11 +110,28 @@ jobs:
           p.write_text(js.replace(origin, 'new URL(document.location.href === "http://127.0.0.1:18764/" ? "https://www.youtube.com/" : document.location.href)'))
           PY
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
-      - name: Install the app with its share extension
+      - name: Reuse the simulator build when only the UI driver changed
+        id: safari-build
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/safari-app.zip
+          key: ios-safari-${{ runner.arch }}-${{ env.SAFARI_XCODE }}-${{ hashFiles('Yattee/**', 'YatteeShareExtension/**', 'Yattee.xcodeproj/**', '.github/workflows/dual-subtitles.yml') }}
+      - name: Build the app with its share extension
+        if: steps.safari-build.outputs.cache-hit != 'true'
         run: |
           xcodebuild build -scheme Yattee -configuration Debug -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/safari-build" CODE_SIGNING_ALLOWED=NO -quiet
+          ditto -c -k --keepParent "$RUNNER_TEMP/safari-build/Build/Products/Debug-iphonesimulator/Yattee.app" "$RUNNER_TEMP/safari-app.zip"
+      - name: Cache the compiled simulator app
+        if: steps.safari-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/safari-app.zip
+          key: ${{ steps.safari-build.outputs.cache-primary-key }}
+      - name: Install the app with its share extension
+        run: |
+          ditto -x -k "$RUNNER_TEMP/safari-app.zip" "$RUNNER_TEMP/safari-install"
           xcrun simctl bootstatus "$IPAD_SIMULATOR" -b
-          xcrun simctl install "$IPAD_SIMULATOR" "$RUNNER_TEMP/safari-build/Build/Products/Debug-iphonesimulator/Yattee.app"
+          xcrun simctl install "$IPAD_SIMULATOR" "$RUNNER_TEMP/safari-install/Yattee.app"
           xcrun simctl launch "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual -AppleLanguages '(en)' -AppleLocale en_US
       - name: Share a recommendation page from Mobile Safari and save a playlist
         run: python3 scripts/check-safari-share.py
@@ -120,6 +144,7 @@ jobs:
             ${{ runner.temp }}/safari-verification/*.json
 
   mac-tests:
+    if: inputs.safari_only != true
     runs-on: xcode-27
     timeout-minutes: 45
     steps:

@@ -3,6 +3,7 @@ import functools
 import http.server
 import json
 import os
+import struct
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -19,7 +20,10 @@ def axe(*args, check=True):
     return subprocess.run(["axe", *args, "--udid", sim], capture_output=True, text=True, check=check, timeout=20)
 
 def tree():
-    data = json.loads(axe("describe-ui").stdout)
+    try:
+        data = json.loads(axe("describe-ui").stdout)
+    except (subprocess.SubprocessError,ValueError):
+        return []
     def flatten(node):
         if isinstance(node, list):
             for child in node:
@@ -37,10 +41,15 @@ def tap(node):
 
 def visible_text(nodes):
     screenshot = evidence/"current.png"
-    axe("screenshot", "--output", str(screenshot))
+    take_screenshot(screenshot)
     rows = json.loads(subprocess.check_output([str(evidence/"read-labels"), str(screenshot)]))
-    frame = next(n["frame"] for n in nodes if n.get("type")=="Application")
-    w, h = frame["width"], frame["height"]
+    frame = next((n["frame"] for n in nodes if n.get("type")=="Application"), None)
+    if frame:
+        w, h = frame["width"], frame["height"]
+    else:
+        # The selected iPad mini has a 2x display.
+        px, py = struct.unpack(">II", screenshot.read_bytes()[16:24])
+        w, h = px/2, py/2
     return [{"AXLabel": r["label"], "frame": {"x": r["x"]*w, "y": r["y"]*h,
              "width": r["w"]*w, "height": r["h"]*h}} for r in rows]
 
@@ -61,9 +70,12 @@ def wait_for(options, *, click=False, timeout=35):
         time.sleep(.5)
     raise RuntimeError("Missing control: "+repr(options))
 
+def take_screenshot(path):
+    subprocess.run(["xcrun","simctl","io",sim,"screenshot",str(path)], check=True, capture_output=True,timeout=60)
+
 def capture(name):
     print("Captured", name, flush=True)
-    axe("screenshot", "--output", str(evidence/(name+".png")))
+    take_screenshot(evidence/(name+".png"))
 
 def open_picker():
     wait_for(["Share","Share…","Share Menu"], click=True)
@@ -71,7 +83,7 @@ def open_picker():
     for attempt in range(10):
         nodes=tree()
         candidates = nodes + visible_text(nodes)
-        activities = [n for n in candidates if (n.get("AXLabel") or "").lower().startswith("yattee") and n.get("type")!="Application"]
+        activities = [n for n in candidates if (n.get("AXLabel") or "").lower().startswith(("yattee", "open in yattee")) and n.get("type")!="Application"]
         if attempt in (0,4):
             capture("share-menu-"+str(attempt))
             print("Share menu:", [n.get("AXLabel") for n in candidates if n.get("AXLabel")],flush=True)
@@ -86,7 +98,7 @@ def open_picker():
             if item:
                 box=item["frame"]
                 y=str(round(box["y"] + box["height"]/2))
-                screen=nodes[0]["frame"]["width"]
+                screen=next((n["frame"]["width"] for n in nodes if n.get("type")=="Application"),744)
                 right=min(screen-20,box["x"]+230)
                 axe("swipe","--start-x",str(round(right)),"--start-y",y,"--end-x",str(round(right-245)),"--end-y",y,check=False)
         time.sleep(.8)
@@ -144,6 +156,6 @@ def run():
 try:
     run()
 except Exception:
-    (evidence/"failure.json").write_text(json.dumps(tree()))
     capture("failure")
+    (evidence/"failure.json").write_text(json.dumps(tree()))
     raise
