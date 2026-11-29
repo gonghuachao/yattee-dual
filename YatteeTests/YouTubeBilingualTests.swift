@@ -112,8 +112,36 @@ struct YouTubeBilingualTests {
     }
 
     #if os(iOS)
-    #if targetEnvironment(simulator)
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+
+
+    @MainActor @Test func libraryKeepsBookmarksWatchLaterAndPlaylistOrder() throws {
+        let data = try DataManager.preview()
+        let a = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold brew").video
+        let b = YouTubeRecommendation(id: "zjkBMFhNj_g", title: "Lecture").video
+        let later = data.watchLaterPlaylist()
+        data.addToPlaylist(a, playlist: later)
+        data.addToPlaylist(a, playlist: later)
+        #expect(data.watchLaterPlaylist().sortedItems.filter { $0.videoID == a.id.videoID }.count == 1)
+        data.addBookmark(for: b)
+        #expect(data.isBookmarked(videoID: b.id.videoID))
+        let list = data.createPlaylist(title: "Test")
+        for video in [a,b] { data.addToPlaylist(video, playlist: list) }
+        data.reorderPlaylist(list, itemIDs: list.sortedItems.reversed().map(\.id))
+        #expect(data.playlist(forID: list.id)?.sortedItems.map(\.videoID) == [b.id.videoID, a.id.videoID])
+    }
+
+    @Test func recommendationsAreDeduplicatedAndRejectForeignLinks() {
+        let raw = #"[{"id":"a_B-c9d8e7F","title":"One"},{"id":"a_B-c9d8e7F","title":"Again"},{"id":"https://other","title":"Other"}]"#
+        #expect(YouTubeRecommendation.decode(Data(raw.utf8)).map(\.title) == ["One"])
+    }
+    #endif
+}
+
+private final class BilingualFixture: NSObject {}
+
+#if os(iOS) && targetEnvironment(simulator) && YATTEE_LIVE_IPAD
+@Suite("iPad live playback", .serialized) struct YouTubeLivePlaybackTests {
+    @MainActor @Test
     func coldBrewRecommendationShowsGoogleCaptions() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
@@ -160,7 +188,7 @@ struct YouTubeBilingualTests {
         Issue.record("Recommendation playback: time=\(player.state.currentTime), error=\(player.state.errorMessage ?? "none"), tracks=\(player.embeddedTracks.count), status=\(player.bilingualPlayback.message ?? "none")")
     }
 
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+    @MainActor @Test
     func longRecommendationSeekAndReopen() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
@@ -219,7 +247,7 @@ struct YouTubeBilingualTests {
         try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-seek-reopen-verified"))
     }
 
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+    @MainActor @Test
     func downloadColdBrewThenPlayLocally() async throws {
         let app = AppEnvironment.shared
         let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
@@ -260,7 +288,10 @@ struct YouTubeBilingualTests {
         }
         Issue.record("Bilingual download never reached completion")
     }
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_RELAUNCH_CAPTIONS"] == "1"))
+}
+
+@Suite("iPad app relaunch") struct YouTubeAppRelaunchTests {
+    @MainActor @Test
     func restoredAfterAppExit() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
@@ -296,29 +327,5 @@ struct YouTubeBilingualTests {
         }
         Issue.record("New app process did not resume with bilingual captions")
     }
-    #endif
-
-    @MainActor @Test func libraryKeepsBookmarksWatchLaterAndPlaylistOrder() throws {
-        let data = try DataManager.preview()
-        let a = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold brew").video
-        let b = YouTubeRecommendation(id: "zjkBMFhNj_g", title: "Lecture").video
-        let later = data.watchLaterPlaylist()
-        data.addToPlaylist(a, playlist: later)
-        data.addToPlaylist(a, playlist: later)
-        #expect(data.watchLaterPlaylist().sortedItems.filter { $0.videoID == a.id.videoID }.count == 1)
-        data.addBookmark(for: b)
-        #expect(data.isBookmarked(videoID: b.id.videoID))
-        let list = data.createPlaylist(title: "Test")
-        for video in [a,b] { data.addToPlaylist(video, playlist: list) }
-        data.reorderPlaylist(list, itemIDs: list.sortedItems.reversed().map(\.id))
-        #expect(data.playlist(forID: list.id)?.sortedItems.map(\.videoID) == [b.id.videoID, a.id.videoID])
-    }
-
-    @Test func recommendationsAreDeduplicatedAndRejectForeignLinks() {
-        let raw = #"[{"id":"a_B-c9d8e7F","title":"One"},{"id":"a_B-c9d8e7F","title":"Again"},{"id":"https://other","title":"Other"}]"#
-        #expect(YouTubeRecommendation.decode(Data(raw.utf8)).map(\.title) == ["One"])
-    }
-    #endif
 }
-
-private final class BilingualFixture: NSObject {}
+#endif

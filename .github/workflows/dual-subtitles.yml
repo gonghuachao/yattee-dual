@@ -50,32 +50,34 @@ jobs:
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
           echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$device" -b
-      - name: Run the iPad test suite
+      - name: Build the iPad application and acceptance suites
         if: matrix.platform == 'iPad-simulator'
         run: |
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
-      - name: Play the cold brew recommendation and verify long-video seek and reopen
+          xcodebuild build-for-testing -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/ipad-build" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) YATTEE_LIVE_IPAD'
+      - name: Tap the recommendation, seek and reopen, download and play offline
         if: matrix.platform == 'iPad-simulator'
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
           bash scripts/tap-cold-brew.sh &
           tap_pid=$!
           trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
-          xcrun simctl spawn "$IPAD_SIMULATOR" launchctl setenv YATTEE_LIVE_CAPTIONS 1
-          TEST_RUNNER_YATTEE_LIVE_CAPTIONS=1 xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeBilingualTests/coldBrewRecommendationShowsGoogleCaptions -only-testing:YatteeTests/YouTubeBilingualTests/longRecommendationSeekAndReopen -only-testing:YatteeTests/YouTubeBilingualTests/downloadColdBrewThenPlayLocally
-          wait "$tap_pid"
+          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/ipad-build" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
-          test "$(cat "$container/Documents/cold-brew-verified")" = verified
-          test "$(cat "$container/Documents/long-seek-reopen-verified")" = verified
-          test "$(cat "$container/Documents/offline-verified")" = verified
-      - name: Relaunch the app and check the saved lecture position and active subtitles
+          for proof in cold-brew-verified long-seek-reopen-verified offline-verified; do
+            test "$(cat "$container/Documents/$proof")" = verified
+          done
+          wait "$tap_pid"
+      - name: Relaunch the app and check the saved position and active subtitles
         if: matrix.platform == 'iPad-simulator'
         run: |
           xcrun simctl terminate "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual || true
-          xcrun simctl spawn "$IPAD_SIMULATOR" launchctl setenv YATTEE_RELAUNCH_CAPTIONS 1
-          TEST_RUNNER_YATTEE_RELAUNCH_CAPTIONS=1 xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeBilingualTests/restoredAfterAppExit
+          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/ipad-build" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeAppRelaunchTests
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
           test "$(cat "$container/Documents/app-relaunch-verified")" = verified
+      - name: Run iPad regression tests
+        if: always() && matrix.platform == 'iPad-simulator'
+        run: |
+          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/ipad-build" -parallel-testing-enabled NO -skip-testing:YatteeTests/YouTubeLivePlaybackTests -skip-testing:YatteeTests/YouTubeAppRelaunchTests -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
       - name: Report iPad test results
         if: always() && matrix.platform == 'iPad-simulator'
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
