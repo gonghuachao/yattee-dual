@@ -139,8 +139,11 @@ struct YouTubeBilingualTests {
 
 private final class BilingualFixture: NSObject {}
 
-#if os(iOS) && targetEnvironment(simulator) && YATTEE_LIVE_IPAD
-@Suite("iPad live playback", .serialized) struct YouTubeLivePlaybackTests {
+#if os(iOS) && targetEnvironment(simulator)
+private var runLiveAcceptance: Bool {
+    Bundle(for: BilingualFixture.self).url(forResource: "RunLiveAcceptance", withExtension: "txt") != nil
+}
+@Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test
     func coldBrewRecommendationShowsGoogleCaptions() async throws {
         let app = AppEnvironment.shared
@@ -345,7 +348,7 @@ private final class BilingualFixture: NSObject {}
     }
 }
 
-@Suite("iPad app relaunch") struct YouTubeAppRelaunchTests {
+@Suite("iPad app relaunch", .enabled(if: runLiveAcceptance)) struct YouTubeAppRelaunchTests {
     @MainActor @Test
     func restoredAfterAppExit() async throws {
         let app = AppEnvironment.shared
