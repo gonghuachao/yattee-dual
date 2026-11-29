@@ -24,6 +24,17 @@ final class NavigationCoordinator {
     }
 
     #if os(iOS)
+    let youtubeRecommendations = YouTubeRecommendationStore()
+    var personalHomeImportEmpty = false
+
+    func openYouTubeRecommendation(_ url: URL, in environment: AppEnvironment, startTime: TimeInterval? = nil) {
+        guard let link = YouTubeHomeVideo(url) else { return }
+        let title = youtubeRecommendations.rows.first { $0.id == link.videoID }?.title
+        let video = title.map { Video.metadataUnavailable(for: link.videoID, title: $0) } ?? Video.metadataPlaceholder(for: link.videoID)
+        // Let the ordinary player resolve the stream once; show its loading and error UI immediately.
+        environment.playerService.openVideo(video, startTime: startTime, forceStartTime: startTime != nil)
+    }
+
     var didConsiderPersonalHome = false
     var personalHomePresented = false
     var personalHomePlayback: LinkAction?

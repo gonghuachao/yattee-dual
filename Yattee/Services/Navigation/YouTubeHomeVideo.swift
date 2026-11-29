@@ -9,12 +9,24 @@ import Foundation
 
 struct YouTubeHomeVideo: Equatable, Sendable {
     let url: URL
+    let videoID: String
 
-    init?(_ source: URL) {
+    init?(_ source: URL) { self.init(source, allowWrapper: true) }
+
+    private init?(_ source: URL, allowWrapper: Bool) {
         guard let parts = URLComponents(url: source, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "https", parts.user == nil,
               parts.password == nil, parts.port == nil || parts.port == 443 else { return nil }
 
+        if allowWrapper, ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(parts.host?.lowercased()),
+           ["/attribution_link", "/redirect"].contains(parts.path) {
+            let name = parts.path == "/attribution_link" ? "u" : "q"
+            guard let raw = parts.queryItems?.first(where: { $0.name == name })?.value,
+                  let nested = URL(string: raw, relativeTo: URL(string: "https://www.youtube.com"))?.absoluteURL,
+                  let link = Self(nested, allowWrapper: false) else { return nil }
+            self = link
+            return
+        }
         let path = parts.path.split(separator: "/")
         let id: String?
         switch parts.host?.lowercased() {
@@ -36,5 +48,6 @@ struct YouTubeHomeVideo: Equatable, Sendable {
                       (48...57).contains($0) || $0 == 45 || $0 == 95 }),
               let canonical = URL(string: "https://www.youtube.com/watch?v=\(id)") else { return nil }
         url = canonical
+        videoID = id
     }
 }

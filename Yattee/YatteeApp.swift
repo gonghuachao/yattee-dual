@@ -89,6 +89,14 @@ struct YatteeApp: App {
                 #endif
                 .onOpenURL { url in
                     #if os(iOS)
+                    if URLRouter.isAppScheme(url.scheme), url.host == "recommended-home" {
+                        let navigation = appEnvironment.navigationCoordinator
+                        guard navigation.personalHomePresented, !appEnvironment.settingsManager.incognitoModeEnabled else { return }
+                        let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "rows" }?.value ?? ""
+                        navigation.personalHomePresented = false
+                        navigation.personalHomeImportEmpty = !navigation.youtubeRecommendations.replace(with: Data(raw.utf8))
+                        return
+                    }
                     if URLRouter.isAppScheme(url.scheme), url.host == "open",
                        appEnvironment.navigationCoordinator.playFromPersonalHome(URLRouter().unwrapped(url)) {
                         return

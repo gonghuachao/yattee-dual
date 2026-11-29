@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 
 class ShareViewController: UIViewController {
 
+    private var didStart = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
@@ -17,6 +19,8 @@ class ShareViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        guard !didStart else { return }
+        didStart = true
         handleSharedItems()
     }
 
@@ -26,6 +30,34 @@ class ShareViewController: UIViewController {
             return
         }
 
+        let attachments = extensionItems.flatMap { $0.attachments ?? [] }
+        if let provider = attachments.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) }) {
+            provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { [weak self] item, _ in
+                let page = (item as? [String: Any])?[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any]
+                let sharedURL = (page?["url"] as? String).flatMap(URL.init(string:))
+                var homeURL: URL?
+                if let rows = page?["rows"] as? [[String: String]], rows.count <= 28,
+                   let data = try? JSONSerialization.data(withJSONObject: rows), data.count <= 64000 {
+                    var components = URLComponents()
+                    components.scheme = "yattee-dual"
+                    components.host = "recommended-home"
+                    components.queryItems = [.init(name: "rows", value: String(decoding: data, as: UTF8.self))]
+                    homeURL = components.url
+                }
+                let destination = homeURL
+                DispatchQueue.main.async {
+                    if let destination { self?.deliver(destination) }
+                    else if let sharedURL { self?.openInYattee(url: sharedURL) }
+                    else if let self { self.handleURLAttachments() }
+                }
+            }
+            return
+        }
+        handleURLAttachments()
+    }
+
+    private func handleURLAttachments() {
+        guard let extensionItems = extensionContext?.inputItems as? [NSExtensionItem] else { close(); return }
         for extensionItem in extensionItems {
             guard let attachments = extensionItem.attachments else { continue }
 
@@ -87,7 +119,11 @@ class ShareViewController: UIViewController {
             return
         }
 
-        openURLViaApplication(yatteeURL)
+        deliver(yatteeURL)
+    }
+
+    private func deliver(_ target: URL) {
+        openURLViaApplication(target)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.close()

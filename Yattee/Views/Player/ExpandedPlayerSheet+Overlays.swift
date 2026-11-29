@@ -107,6 +107,11 @@ extension ExpandedPlayerSheet {
     var loadFailedOverlay: some View {
         Color.black.opacity(0.4)
         VStack(spacing: 16) {
+            #if os(iOS)
+            if let video = playerState?.currentVideo, video.id.source == .global(provider: ContentSource.youtubeProvider) {
+                YouTubeWebPlaybackButton(videoID: video.id.videoID)
+            }
+            #endif
             // Error details button
             Button {
                 presentSheet(.errorDetails(playerState?.errorMessage ?? "Unknown error"))
@@ -181,6 +186,11 @@ extension ExpandedPlayerSheet {
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.9))
 
+            #if os(iOS)
+            if let video = playerState?.currentVideo, video.id.source == .global(provider: ContentSource.youtubeProvider) {
+                YouTubeWebPlaybackButton(videoID: video.id.videoID)
+            }
+            #endif
             // Fallback muxed stream button (if available and different from current)
             if let fallbackStream = firstMuxedStream,
                fallbackStream.id != playerState?.currentStream?.id {

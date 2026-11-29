@@ -916,6 +916,14 @@ extension QualitySelectorView {
                 CaptionRowView(caption: nil, isSelected: player.secondaryCaption == nil, isPreferred: false) {
                     player.selectSecondaryCaption(nil)
                 }
+                if let message = player.bilingualPlayback.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    #if os(iOS)
+                    if let id = player.state.currentVideo?.id.videoID {
+                        YouTubeWebPlaybackButton(videoID: id)
+                    }
+                    #endif
+                }
                 if player.secondaryCaptionOptions.isEmpty {
                     Text("stream.subtitles.dual.unavailable").foregroundStyle(.secondary)
                 } else {

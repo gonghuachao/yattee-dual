@@ -74,8 +74,21 @@ final class PlayerService {
         return settingsManager?.dualSubtitlePreferences.enabled == true
     }
 
+    let bilingualPlayback = BilingualCaptionPlayback()
+
+    private var translationSource: Caption? {
+        guard let settingsManager else { return nil }
+        return currentCaption ?? DualSubtitlePreferences.match(settingsManager.dualSubtitlePreferences.primaryLanguage, in: availableCaptions)
+    }
+
     var secondaryCaptionOptions: [Caption] {
-        DualSubtitlePreferences.secondaryOptions(in: availableCaptions, primary: currentCaption)
+        var options = DualSubtitlePreferences.secondaryOptions(in: availableCaptions, primary: currentCaption)
+        if let target = settingsManager?.dualSubtitlePreferences.secondaryLanguage,
+           let source = translationSource, source.pickedFileName == nil,
+           DualSubtitlePreferences.languageKey(source.languageCode) != DualSubtitlePreferences.languageKey(target) {
+            options.append(.youtubeTranslation(target: target))
+        }
+        return options
     }
 
     /// Currently loaded caption.
@@ -306,6 +319,7 @@ final class PlayerService {
         // This load is the playback from here on
         playbackGeneration += 1
         let generation = playbackGeneration
+        bilingualPlayback.reset()
         dualCaptionsReady = false
 
         // Reset flag for the new video
@@ -781,6 +795,7 @@ final class PlayerService {
         state.clearHistory()
         availableStreams = []
         originalStreams = []
+        bilingualPlayback.reset()
         dualCaptionsReady = false
         secondaryCaption = nil
         captionVideoID = nil
@@ -1519,6 +1534,7 @@ final class PlayerService {
             secondaryCaption = DualSubtitlePreferences.match(preferences.secondaryLanguage, in: secondaryCaptionOptions)
             applyCurrentSubtitlePair()
         } else {
+            bilingualPlayback.reset()
             mpv.disableSecondarySubtitles()
             secondaryCaption = nil
             if state.currentVideo?.id.source == .global(provider: ContentSource.youtubeProvider),
@@ -1539,8 +1555,19 @@ final class PlayerService {
 
     private func applyCurrentSubtitlePair() {
         guard dualCaptionsReady, usesDualSubtitles, let mpv = currentBackend as? MPVBackend else { return }
-        mpv.applySubtitlePair(primary: currentCaption, secondary: secondaryCaption,
-                              embeddedPrimary: desiredEmbeddedSubtitleTrackID, tracks: embeddedTracks)
+        let request: BilingualCaptionPlayback.Selection?
+        if let video = state.currentVideo, let secondaryCaption, let source = translationSource ?? currentCaption,
+           currentCaption != nil || secondaryCaption.isYouTubeTranslation {
+            request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source)
+        } else { request = nil }
+        bilingualPlayback.update(request) { [weak self] in self?.applyCurrentSubtitlePair() }
+        if let styled = bilingualPlayback.prepared, currentCaption != nil {
+            mpv.applySubtitlePair(primary: styled, secondary: nil, embeddedPrimary: nil, tracks: embeddedTracks)
+        } else {
+            let secondary = secondaryCaption?.isYouTubeTranslation == true ? bilingualPlayback.prepared : secondaryCaption
+            mpv.applySubtitlePair(primary: currentCaption, secondary: secondary,
+                                  embeddedPrimary: desiredEmbeddedSubtitleTrackID, tracks: embeddedTracks)
+        }
     }
 
     /// Selects an embedded audio track by mpv track id (live, no reload).
@@ -3216,6 +3243,7 @@ extension PlayerService: PlayerBackendDelegate {
 
     func backend(_ backend: any PlayerBackend, didFailToLoadCaption url: URL) {
         guard currentBackend === backend, usesDualSubtitles else { return }
+        bilingualPlayback.rejected(url)
         if currentCaption?.url.absoluteURL == url { currentCaption = nil }
         if secondaryCaption?.url.absoluteURL == url { secondaryCaption = nil }
         LoggingService.shared.warning("Could not load selected subtitle", category: .player)

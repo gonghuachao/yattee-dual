@@ -17,6 +17,8 @@ struct PersonalYouTubeHomeTests {
     @Test(arguments: [
         "https://www.youtube.com/watch?list=PL123&v=a_B-c9d8e7F&si=discard",
         "https://m.youtube.com/shorts/a_B-c9d8e7F",
+        "https://www.youtube.com/attribution_link?u=%2Fwatch%3Fv%3Da_B-c9d8e7F",
+        "https://www.youtube.com/redirect?q=https%3A%2F%2Fyoutu.be%2Fa_B-c9d8e7F",
         "https://youtube.com/live/a_B-c9d8e7F",
         "https://youtu.be/a_B-c9d8e7F?t=1m30s"
     ])
@@ -27,6 +29,7 @@ struct PersonalYouTubeHomeTests {
 
     @Test(arguments: [
         "https://www.youtube.com/", "https://accounts.google.com/",
+        "https://youtube.com/redirect?q=https://othersite.example/watch?v=a_B-c9d8e7F",
         "https://www.youtube.com/playlist?list=PL123",
         "https://www.youtube.com.evil.example/watch?v=a_B-c9d8e7F",
         "https://someone@youtube.com/watch?v=a_B-c9d8e7F",

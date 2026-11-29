@@ -1,0 +1,31 @@
+// Safari runs this on an explicit share. Only export visible, public video links.
+var ExtensionPreprocessingJS = {
+    run: function (request) {
+        const page = new URL(document.location.href);
+        const result = { url: page.href };
+        const official = ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(page.hostname);
+        if (!official) { request.completionFunction({}); return; }
+        if (page.pathname === "/") {
+            const rows = [];
+            const seen = new Set();
+            for (const link of document.querySelectorAll("a[href]")) {
+                if (!link.getClientRects().length || link.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer")) continue;
+                const url = new URL(link.href, page);
+                if (!["www.youtube.com", "youtube.com", "m.youtube.com"].includes(url.hostname)) continue;
+                const id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/(?:shorts|live)\/([\w-]{11})\/?$/.exec(url.pathname)?.[1];
+                if (!id || !/^[\w-]{11}$/.test(id) || seen.has(id)) continue;
+                const title = (link.getAttribute("title") || link.innerText || link.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+                if (!title || /^[\d: ]+$/.test(title)) continue;
+                seen.add(id);
+                rows.push({ id, title: Array.from(title).slice(0, 140).join("") });
+                if (rows.length === 28) break;
+            }
+            result.rows = rows;
+        } else if (official && (page.pathname === "/watch" || /^\/(?:live|shorts|clip)\//.test(page.pathname))) {
+            // Safari's share item can lag behind a navigation inside YouTube's web app.
+            result.url = page.href;
+
+        }
+        request.completionFunction(result);
+    }
+};

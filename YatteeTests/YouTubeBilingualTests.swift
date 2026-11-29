@@ -1,0 +1,74 @@
+//
+//  YouTubeBilingualTests.swift
+//  YatteeTests
+//
+//  Translation origin, bilingual layout and recommendation handoff regression tests.
+//
+
+import Foundation
+import Testing
+@testable import Yattee
+
+@Suite("YouTube bilingual playback")
+struct YouTubeBilingualTests {
+    private let english = "WEBVTT\nLanguage: en\n\n00:00:00.000 --> 00:00:20.000\nHello <00:00:01.010><c>world</c>\n"
+    private let chinese = "WEBVTT\nLanguage: zh-Hans\n\n00:00:00.000 --> 00:00:20.000\n你好，世界\n"
+
+    @Test func rejectsEnglishReturnedForChinese() {
+        #expect(!YouTubeTranslatedCaptions.verified(english, target: "zh-Hans"))
+        #expect(YouTubeTranslatedCaptions.verified(chinese, target: "zh-Hans"))
+        #expect(!YouTubeTranslatedCaptions.verified("<html>Sign in</html>", target: "zh-Hans"))
+    }
+
+    @Test func selectsYouTubeTranslationAndPreservesSignedQuery() throws {
+        let html = #"<script>var ytInitialPlayerResponse = {"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"languageCode":"en","baseUrl":"https://www.youtube.com/api/timedtext?s=a%2Bb&fmt=json3","isTranslatable":true}],"translationLanguages":[{"languageCode":"zh-Hans"}]}}};</script>"#
+        let url = try YouTubeTranslatedCaptions.translationURL(html: html, source: "en", target: "zh-Hans")
+        #expect(url.absoluteString == "https://www.youtube.com/api/timedtext?s=a%2Bb&tlang=zh-Hans&fmt=vtt")
+    }
+
+    @MainActor @Test func nativeFrameHasYellowOverWhiteAtBottom() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ass")
+        let content = try BilingualSubtitleDocument.render(primary: english, secondary: chinese)
+        try content.write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let player = MPVClient()
+        try player.initialize()
+        defer { player.destroy() }
+        player.setProperty("vo", "null")
+        player.setProperty("hwdec", "no")
+        let movie = try #require(Bundle(for: BilingualFixture.self).url(forResource: "SubtitleBackdrop", withExtension: "mp4"))
+        try player.loadFile(movie)
+        let selection = MPVSubtitleSelection()
+        let caption = Caption(label: "Bilingual", languageCode: "en", url: file)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        repeat {
+            let tracks = MPVClient.parseTrackList(json: await player.getStringAsync("track-list") ?? "[]")
+            if tracks.contains(where: { $0.type == .video }) {
+                selection.apply(on: player, primary: caption, secondary: nil, embeddedPrimary: nil, tracks: tracks)
+                if let frame = player.subtitleFrame() {
+                    var yellow: [Int] = [], white: [Int] = []
+                    for y in 0..<frame.height {
+                        for x in 0..<frame.width {
+                            let i = frame.stride*y + 4*x
+                            let b = frame.bgr0[i], g = frame.bgr0[i+1], r = frame.bgr0[i+2]
+                            if r > 135 && g > 135 && b < 75 { yellow.append(y) }
+                            if r > 135 && g > 135 && b > 135 { white.append(y) }
+                        }
+                    }
+                    if let top = yellow.min(), let low = white.max(), top > frame.height / 2, low > (yellow.max() ?? 0) { return }
+                }
+            }
+            try await Task.sleep(for: .milliseconds(70))
+        } while ContinuousClock.now < deadline
+        Issue.record("No bottom-aligned yellow English line above a white Chinese line in mpv output")
+    }
+
+    #if os(iOS)
+    @Test func recommendationsAreDeduplicatedAndRejectForeignLinks() {
+        let raw = #"[{"id":"a_B-c9d8e7F","title":"One"},{"id":"a_B-c9d8e7F","title":"Again"},{"id":"https://other","title":"Other"}]"#
+        #expect(YouTubeRecommendation.decode(Data(raw.utf8)).map(\.title) == ["One"])
+    }
+    #endif
+}
+
+private final class BilingualFixture: NSObject {}

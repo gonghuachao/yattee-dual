@@ -19,15 +19,15 @@ final class MPVSubtitleSelection {
     func failedRequest(_ id: UInt64) -> URL? {
         guard let filename = captionRequests.first(where: { $0.value == id })?.key else { return nil }
         captionRequests.removeValue(forKey: filename)
-        return URL(string: filename)
+        return filename.hasPrefix("/") ? URL(fileURLWithPath: filename) : URL(string: filename)
     }
 
     /// Resolve backend caption URLs to per-file mpv IDs as asynchronous sub-adds arrive.
     func apply(on mpvClient: MPVClient, primary: Caption?, secondary: Caption?, embeddedPrimary: Int?, tracks: [MPVTrack]) {
         func trackID(for caption: Caption?) -> Int? {
             guard let caption else { return nil }
-            let filename = caption.url.absoluteString
-            if let track = tracks.first(where: { $0.type == .sub && $0.externalFilename == filename }) {
+            let filename = caption.url.isFileURL ? caption.url.path : caption.url.absoluteString
+            if let track = tracks.first(where: { $0.type == .sub && ($0.externalFilename == filename || $0.externalFilename == caption.url.absoluteString) }) {
                 captionRequests.removeValue(forKey: filename)
                 return track.trackID
             }

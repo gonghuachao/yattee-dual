@@ -86,16 +86,21 @@ struct PersonalYouTubeHomeModifier: ViewModifier {
                 .onChange(of: ready, initial: true) { _, ready in
                     guard ready, !navigation.didConsiderPersonalHome else { return }
                     navigation.didConsiderPersonalHome = true
-                    if opensOnLaunch, !settings.incognitoModeEnabled, navigation.router.startupSection == .home,
+                    if opensOnLaunch, navigation.youtubeRecommendations.rows.isEmpty, !settings.incognitoModeEnabled, navigation.router.startupSection == .home,
                        navigation.router.selection == .home, navigation.router.stack(for: .home).isEmpty,
                        !navigation.isPlayerExpanded, navigation.dismissPresentationsGeneration == 0 {
                         navigation.personalHomePresented = true
                     }
                 }
+                .alert(String(localized: "home.youtube.emptyImport"), isPresented: $navigation.personalHomeImportEmpty) {
+                    Button(String(localized: "common.ok")) {}
+                }
                 .fullScreenCover(isPresented: $navigation.personalHomePresented, onDismiss: {
                     guard let action = navigation.personalHomePlayback else { return }
                     navigation.personalHomePlayback = nil
-                    Task { _ = await LinkActionPerformer(appEnvironment: environment).perform(action) }
+                    if case .play(let url, let time) = action {
+                        navigation.openYouTubeRecommendation(url, in: environment, startTime: time)
+                    }
                 }) {
                     PersonalYouTubeHome(close: { navigation.personalHomePresented = false },
                                         play: { _ = navigation.playFromPersonalHome($0) })

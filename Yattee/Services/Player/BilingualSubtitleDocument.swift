@@ -1,0 +1,101 @@
+//
+//  BilingualSubtitleDocument.swift
+//  Yattee
+//
+//  A timed, self-contained libass track, also rendered in native video output.
+//
+
+import Foundation
+import CoreText
+
+enum BilingualSubtitleDocument {
+    struct Cue { let start: Int; let end: Int; let text: String }
+
+    static func cues(_ input: String) -> [Cue] {
+        func timestamp(_ text: Substring) -> Int? {
+            let pieces = text.replacingOccurrences(of: ",", with: ".").split(separator: ":")
+            guard (2...3).contains(pieces.count) else { return nil }
+            var seconds = 0.0
+            for piece in pieces {
+                guard let n = Double(piece), n.isFinite, n >= 0, n < 100_000 else { return nil }
+                seconds = seconds * 60 + n
+            }
+            guard seconds < 2_000_000 else { return nil }
+            return Int((seconds * 100).rounded())
+        }
+        let lines = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return lines.components(separatedBy: "\n\n").compactMap { block in
+            let rows = block.components(separatedBy: "\n")
+            guard let i = rows.firstIndex(where: { $0.contains("-->") }) else { return nil }
+            let times = rows[i].split(whereSeparator: \.isWhitespace)
+            guard times.count >= 3, times[1] == "-->", let start = timestamp(times[0]), let end = timestamp(times[2]), end > start else { return nil }
+            let text = rows.dropFirst(i + 1).joined(separator: " ")
+                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return text.isEmpty ? nil : Cue(start: start, end: end, text: text)
+        }.sorted { $0.start < $1.start }
+    }
+
+    private static func lines(_ text: String, font: CTFont) -> [(String, Int)] {
+        let attr = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
+        let setter = CTTypesetterCreateWithAttributedString(attr)
+        var result: [(String, Int)] = []
+        var start = 0
+        while start < attr.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, 1136))
+            let range = CFRange(location: start, length: count)
+            let width = CTLineGetTypographicBounds(CTTypesetterCreateLine(setter, range), nil, nil, nil)
+            let line = (text as NSString).substring(with: NSRange(location: start, length: count))
+            // Prevent caption content from supplying ASS commands or line breaks.
+            let safe = line.replacingOccurrences(of: "\\", with: "＼")
+                .replacingOccurrences(of: "{", with: "｛").replacingOccurrences(of: "}", with: "｝")
+            result.append((safe, Int(ceil(width))))
+            start += count
+        }
+        return result
+    }
+
+    static func render(primary: String, secondary: String) throws -> String {
+        let a = cues(primary), b = cues(secondary)
+        guard !a.isEmpty, !b.isEmpty else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
+        var output = """
+        [Script Info]
+        ScriptType: v4.00+
+        PlayResX: 1280
+        PlayResY: 720
+        WrapStyle: 2
+        ScaledBorderAndShadow: yes
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Base,Helvetica Neue,28,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+
+        """
+        let boundaries = Set((a + b).flatMap { [$0.start, $0.end] }).sorted()
+        let latin = CTFontCreateWithName("Helvetica Neue" as CFString, 28, nil)
+        let chinese = CTFontCreateWithName("PingFangSC-Regular" as CFString, 28, nil)
+        func time(_ n: Int) -> String { String(format: "%d:%02d:%02d.%02d", n / 360000, n / 6000 % 60, n / 100 % 60, n % 100) }
+        var i = 0, j = 0
+        for (start, end) in zip(boundaries, boundaries.dropFirst()) {
+            while i + 1 < a.count && a[i + 1].start <= start { i += 1 }
+            while j + 1 < b.count && b[j + 1].start <= start { j += 1 }
+            let upper = a[i].start <= start && start < a[i].end ? lines(a[i].text, font: latin) : []
+            let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chinese) : []
+            let rows = upper + lower
+            guard let width = rows.map(\.1).max() else { continue }
+            let w = width + 48, h = rows.count * 39 + 20, r = 15, k = 7
+            let x = 640 - w / 2, y = 706 - h
+            let path = "m \(r) 0 l \(w-r) 0 b \(w-k) 0 \(w) \(k) \(w) \(r) l \(w) \(h-r) b \(w) \(h-k) \(w-k) \(h) \(w-r) \(h) l \(r) \(h) b \(k) \(h) 0 \(h-k) 0 \(h-r) l 0 \(r) b 0 \(k) \(k) 0 \(r) 0"
+            let columns = "\(time(start)),\(time(end)),Base,,0,0,0,,"
+            output += "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
+            for (index, row) in rows.enumerated() {
+                let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fnPingFang SC\\c&HFFFFFF&"
+                output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + 10 + index * 39))\(style)}\(row.0)\n"
+            }
+        }
+        return output
+    }
+}
