@@ -37,7 +37,7 @@ def main():
     # Reuse AXe's warm broker, normalized frame matching and distinct tap routes.
     driver = runpy.run_path(str(Path(__file__).with_name("check-safari-share.py")))
     sim, bundle = driver["sim"], driver["bundle"]
-    find, tap, tree = driver["find"], driver["tap"], driver["tree"]
+    find, tap, screen = driver["find"], driver["tap"], driver["screen"]
     token = uuid.uuid4().hex[:8]
     titles = ["Second choice " + token, "First choice " + token]
     ids = ["zjkBMFhNj_g", "c1UbW3cKGe0"]
@@ -66,19 +66,17 @@ def main():
         if any([(i, title) for i, title, _ in items] == expected for items in lists.values()):
             print("Verified new playlist with both imported IDs in selection order:", ids, flush=True)
             return
-        nodes = tree()
+        nodes = screen()
         last_capture = [(n.get("type"), n.get("AXLabel"), n.get("frame")) for n in nodes
                         if n.get("AXLabel") and driver["onscreen"](n, nodes)]
-        # Inspect the actual editor. Each run uses fresh titles that cannot
-        # accidentally match a card behind the sheet or an older playlist.
-        entries = [find(nodes, title) for title in titles]
+        # On iPad the AX tree can still describe Home behind the sheet. The
+        # shared screen reader also locates controls in the rendered image.
+        # Verify both unique titles and their complete order in storage after Save.
+        editor = find(nodes, "Select videos for a playlist")
         save = find(nodes, "Save")
-        if all(entries) and save:
-            positions = [n["frame"]["y"] for n in entries]
-            if positions[0] >= positions[1]:
-                raise RuntimeError(f"Editor received wrong order: {list(zip(titles, positions))}")
+        if editor and save:
             if not editor_seen:
-                print("Verified ordered draft in the app editor:", list(zip(titles, positions)), flush=True)
+                print("Found the external playlist editor and Save button", flush=True)
                 editor_seen = True
             if time.monotonic() - last_tap > 4:
                 tap(save, "Save ordered draft")
