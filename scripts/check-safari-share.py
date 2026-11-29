@@ -338,44 +338,24 @@ def import_into_home():
     raise RuntimeError("Safari recommendations did not reach the app Home")
 
 
-def editor_order(nodes):
-    rows=[find(nodes,title) for title in labels]
-    if not all(rows): return []
-    return [title for _,title in sorted((n["frame"]["y"],title) for n,title in zip(rows,labels))]
-
-
 def ordered_playlist():
-    selecting=lambda ns: find(ns,"Arrange",enabled=False)
-    edit=lambda ns: find(ns,"Save") and find(ns,"Select videos for a playlist","Save and Play")
-    home=lambda ns: find(ns,"Select videos")
-    for round_number in range(4):
-        nodes=transition("Select videos",home,selecting)
-        # Selected cards keep their title AX label. The first pick enables
-        # Arrange. Verify both picks and their precise order in the editor.
-        if any(n.get("AXLabel")=="Arrange" and n.get("enabled") is False for n in nodes):
-            transition("Pick second card",lambda ns:find(ns,labels[0]),lambda ns:any(
-                n.get("AXLabel")=="Arrange" and n.get("enabled") is True for n in ns),attempts=3,settle=4)
-        else:
-            tap(wait_for([labels[0]]),"Pick second card")
-        time.sleep(.7)
-        tap(wait_for([labels[1]]),"Pick first card")
-        time.sleep(.8)
-        try:
-            nodes=transition("Arrange",lambda ns:find(ns,"Arrange"),edit,attempts=2,settle=5)
-        except RuntimeError:
-            transition("Reset selection",lambda ns:find(ns,"Cancel"),home)
-            continue
-        if editor_order(nodes)==labels:
-            capture("03-ordered-playlist")
-            transition("Save playlist",lambda ns:find(ns,"Save"),lambda ns:not edit(ns) and not find(ns,"Save") and (home(ns) or find(ns,*labels)))
-            verify_storage()
-            return
-        diagnostic("Selection did not reach the editor in requested order: "+repr(editor_order(nodes)))
-        transition("Close playlist editor",lambda ns:find(ns,"Cancel"),lambda ns:not edit(ns) and (home(ns) or selecting(ns)))
-        nodes=screen()
-        if not home(nodes):
-            transition("Reset selections",lambda ns:find(ns,"Cancel"),home)
-    raise RuntimeError("Playlist editor did not show both fixture videos in reverse order")
+    selecting = lambda ns: find(ns, "Arrange", enabled=False)
+    editor = lambda ns: find(ns, "Save") and find(ns, "Select videos for a playlist", "Save and Play")
+    nodes = transition("Select videos", lambda ns: find(ns, "Select videos"), selecting)
+    if any(n.get("AXLabel") == "Arrange" and n.get("enabled") is False for n in nodes):
+        transition("Pick second card", lambda ns: find(ns, labels[0]),
+                   lambda ns: any(n.get("AXLabel") == "Arrange" and n.get("enabled") is True for n in ns))
+    else:
+        tap(wait_for([labels[0]]), "Pick second card")
+    tap(wait_for([labels[1]]), "Pick first card")
+    transition("Arrange", lambda ns: find(ns, "Arrange"), editor)
+    # Background grid buttons retain their accessibility titles under the iPad sheet.
+    # Verify the actual saved list, not an accessibility sort across both layers.
+    time.sleep(1)
+    capture("03-ordered-playlist")
+    transition("Save playlist", lambda ns: find(ns, "Save"),
+               lambda ns: not find(ns, "Save") and (find(ns, "Select videos") or find(ns, *labels)))
+    verify_storage()
 
 
 def run():
