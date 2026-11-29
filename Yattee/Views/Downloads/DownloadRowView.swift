@@ -10,7 +10,7 @@ import SwiftUI
 #if !os(tvOS)
 /// Row view for displaying a download item.
 /// Automatically handles DeArrow integration.
-/// For completed downloads, uses VideoRowView with tap zone support (thumbnail plays, text opens info).
+/// For completed downloads, plays the saved video from the entire row.
 /// For active downloads, shows custom progress UI with no tap actions.
 struct DownloadRowView: View {
     @Environment(\.appEnvironment) private var appEnvironment
@@ -85,22 +85,26 @@ struct DownloadRowView: View {
                     activeDownloadMenuItems
                 }
         } else {
-            // Completed downloads: use VideoRowView with tap zones (thumbnail plays, text opens info)
+            // Completed downloads: title and thumbnail both open the saved file
             VideoRowView(
                 video: video,
                 style: .regular,
                 watchProgress: watchProgress,
-                customMetadata: downloadMetadata
+                customMetadata: downloadMetadata,
+                disableInternalTapHandling: true
             )
             .tappableVideo(
                 video,
                 startTime: watchedSeconds,
+                context: .downloads,
+                includeContextMenu: false,
                 queueSource: queueSource,
                 sourceLabel: sourceLabel,
                 videoList: videoList,
                 videoIndex: videoIndex,
                 loadMoreVideos: loadMoreVideos
             )
+            .accessibilityIdentifier("download.play.\(download.id.uuidString)")
             .videoContextMenu(
                 video: video,
                 customActions: [

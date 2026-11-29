@@ -40,6 +40,7 @@ struct TappableVideoModifier: ViewModifier {
     /// so "Play Next" / "Add to Queue" are meaningful alternatives to replacing playback.
     private var shouldShowQueueSheet: Bool {
         guard let env = appEnvironment else { return false }
+        if context == .downloads, env.playerService.state.currentVideo?.id == video.id { return false }
         let queueEnabled = env.settingsManager.queueEnabled
         let state = env.playerService.state
         // A video that played to the end no longer counts: replacing it loses nothing.

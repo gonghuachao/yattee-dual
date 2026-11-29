@@ -345,10 +345,36 @@ private var runLiveAcceptance: Bool {
                     let text = try String(contentsOf: captions, encoding: .utf8)
                     try #require(text.contains(#"\c&H00FFFF&"#) && text.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
                     let player = app.playerService
-                    player.openVideo(card.video, startTime: 340, forceStartTime: true)
-                    let playback = Date().addingTimeInterval(40)
+                    // Reproduce a download selected while its old online player is
+                    // stalled. Disable the configured video sources during playback.
+                    let instances = app.instancesManager.instances.filter(\.isEnabled)
+                    for source in instances { app.instancesManager.toggleEnabled(source) }
+                    let previousResume = app.settingsManager.resumeAction
+                    defer {
+                        app.settingsManager.resumeAction = previousResume
+                        for source in instances { app.instancesManager.toggleEnabled(source) }
+                    }
+                    app.settingsManager.resumeAction = .startFromBeginning
+                    player.stop()
+                    player.state.setCurrentVideo(card.video, stream: .init(url: URL(string: "https://offline.invalid/video")!, format: "mp4"))
+                    player.state.setPlaybackState(.buffering)
+                    app.navigationCoordinator.isPlayerExpanded = false
+                    app.navigationCoordinator.router.popToRoot(.downloads)
+                    app.navigationCoordinator.router.select(.downloads)
+                    let tapRequest = URL.documentsDirectory.appendingPathComponent("tap-completed-download")
+                    try Data(download.id.uuidString.utf8).write(to: tapRequest, options: .atomic)
+                    var sought = false
+                    let playback = Date().addingTimeInterval(75)
                     while Date() < playback {
-                        if player.state.currentTime > 340.1, player.state.currentStream?.url.isFileURL == true,
+                        if !sought, player.state.playbackState == .playing,
+                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
+                           player.state.currentTime > 0.2 {
+                            await player.seek(to: 340)
+                            sought = true
+                        }
+                        if sought, player.state.currentTime > 340.1,
+                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
+                           player.state.currentAudioStream?.url.standardizedFileURL == files.audioStream?.url.standardizedFileURL,
                            player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == captions.path || $0.externalFilename == captions.absoluteString) }) {
                             player.stop()
                             manager.saveDownloadsImmediately()

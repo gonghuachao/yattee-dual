@@ -1195,8 +1195,13 @@ final class PlayerService {
         let mpvPiPActive = false
         #endif
 
-        // If this video is already loaded, optionally seek/resume instead of reloading.
-        if isCurrentlyPlaying(video: video) {
+        // An online player for the same ID may still be buffering after going
+        // offline. Reopen its saved file instead of bringing back that player.
+        let reuseCurrentPlayback = isCurrentlyPlaying(video: video) && (
+            state.currentStream?.url.isFileURL == true ||
+                downloadManager?.localURL(for: video.id).map { FileManager.default.fileExists(atPath: $0.path) } != true
+        )
+        if reuseCurrentPlayback {
             LoggingService.shared.logPlayer("Video already loaded, applying seek/resume instead of reload (startTime=\(startTime ?? -1), state=\(state.playbackState))")
             if !mpvPiPActive {
                 navigationCoordinator?.expandPlayer()
@@ -1251,8 +1256,9 @@ final class PlayerService {
         let mpvPiPActive = false
         #endif
 
-        // If this video is already loaded, optionally resume instead of reloading.
-        if isCurrentlyPlaying(video: video) {
+        // Explicit opens must honor a switch from the network to a saved file.
+        if isCurrentlyPlaying(video: video),
+           !stream.url.isFileURL || state.currentStream?.url.standardizedFileURL == stream.url.standardizedFileURL {
             if !mpvPiPActive {
                 navigationCoordinator?.expandPlayer()
             }

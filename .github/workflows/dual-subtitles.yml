@@ -81,6 +81,44 @@ jobs:
       - name: Report iPad test results
         if: always() && matrix.platform == 'iPad-simulator'
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
+  safari-import:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Boot an iPad and allow only the local test page in the simulator extension
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
+          echo "IPAD_SIMULATOR=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("YatteeShareExtension/YouTubePage.js")
+          js = p.read_text()
+          origin = "new URL(document.location.href)"
+          assert js.count(origin) == 2
+          p.write_text(js.replace(origin, 'new URL(document.location.href === "http://127.0.0.1:18764/" ? "https://www.youtube.com/" : document.location.href)'))
+          PY
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
+      - name: Install the app with its share extension
+        run: |
+          xcodebuild build -scheme Yattee -configuration Debug -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/safari-build" CODE_SIGNING_ALLOWED=NO -quiet
+          xcrun simctl bootstatus "$IPAD_SIMULATOR" -b
+          xcrun simctl install "$IPAD_SIMULATOR" "$RUNNER_TEMP/safari-build/Build/Products/Debug-iphonesimulator/Yattee.app"
+          xcrun simctl launch "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual -AppleLanguages '(en)' -AppleLocale en_US
+      - name: Share a recommendation page from Mobile Safari and save a playlist
+        run: python3 scripts/check-safari-share.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Safari-playlist-verification
+          path: |
+            ${{ runner.temp }}/safari-verification/*.png
+            ${{ runner.temp }}/safari-verification/*.json
+
   mac-tests:
     runs-on: xcode-27
     timeout-minutes: 45

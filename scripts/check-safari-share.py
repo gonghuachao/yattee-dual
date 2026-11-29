@@ -1,0 +1,128 @@
+"""Drive Mobile Safari, the bundled share extension and the Yattee playlist editor."""
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import threading
+import time
+
+sim = os.environ["IPAD_SIMULATOR"]
+bundle = "com.gonghuachao.yattee.dual"
+evidence = Path(os.environ["RUNNER_TEMP"]) / "safari-verification"
+evidence.mkdir(exist_ok=True)
+labels = ["Second lecture card", "First coffee card"]
+
+def axe(*args, check=True):
+    return subprocess.run(["axe", *args, "--udid", sim], capture_output=True, text=True, check=check, timeout=20)
+
+def tree():
+    data = json.loads(axe("describe-ui").stdout)
+    def flatten(node):
+        if isinstance(node, list):
+            for child in node:
+                yield from flatten(child)
+        if isinstance(node, dict):
+            yield node
+            for value in node.values():
+                if isinstance(value,(list,dict)): yield from flatten(value)
+    return list(flatten(data))
+
+def tap(node):
+    box = node["frame"]
+    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+    axe("tap", "-x", str(round(x)), "-y", str(round(y)))
+
+def wait_for(options, *, click=False, timeout=35):
+    stop = time.monotonic() + timeout
+    while time.monotonic() < stop:
+        nodes = tree()
+        for option in options:
+            match = next((n for n in nodes if n.get("AXLabel")==option and n.get("enabled") is not False and n.get("frame",{}).get("width",0)>0), None)
+            if match:
+                if click:
+                    print("Tap:", option, flush=True)
+                    tap(match)
+                return option
+        time.sleep(.5)
+    raise RuntimeError("Missing control: "+repr(options))
+
+def capture(name):
+    print("Captured", name, flush=True)
+    axe("screenshot", "--output", str(evidence/(name+".png")))
+
+def open_picker():
+    wait_for(["Share","Share…","Share Menu"], click=True)
+    for _ in range(9):
+        nodes=tree()
+        activities = [n for n in nodes if "yattee" in (n.get("AXLabel") or "").lower() and "yattee-fixture" not in (n.get("AXLabel") or "").lower()]
+        if activities:
+            tap(activities[0])
+            return
+        more = next((n for n in nodes if n.get("AXLabel") in ["More","More Apps"]),None)
+        if more:
+            # The app strip scrolls horizontally. A centre outside the popover
+            # can't receive a tap; AXe scrolls until that control is hit-testable.
+            axe("gesture","scroll-left","--until-label",more["AXLabel"],"--max-swipes","3",check=False)
+            axe("tap","--label",more["AXLabel"],check=False)
+        else:
+            axe("gesture","scroll-left",check=False)
+        time.sleep(.8)
+    raise RuntimeError("Yattee share activity unavailable")
+
+def verify_storage():
+    container=Path(subprocess.check_output(["xcrun","simctl","get_app_container",sim,bundle,"data"],text=True).strip())
+    for _ in range(15):
+        for file in (container/"Library"/"Application Support").rglob("*"):
+            if not file.is_file() or file.suffix not in (".store",".sqlite"): continue
+            with sqlite3.connect(file.as_uri()+"?mode=ro",uri=True) as db:
+                if not db.execute("select count(*) from sqlite_master where name='ZLOCALPLAYLISTITEM'").fetchone()[0]: continue
+                rows=db.execute("select ZPLAYLIST,ZTITLE from ZLOCALPLAYLISTITEM where ZTITLE in (?,?) order by ZSORTORDER",labels).fetchall()
+                if any([t for group,t in rows if group==parent]==labels for parent,_ in rows if parent):
+                    return
+        time.sleep(.7)
+    raise RuntimeError("Playlist not persisted in selected order")
+
+def run():
+    root=evidence/"fixture"
+    root.mkdir(exist_ok=True)
+    (root/"index.html").write_text("""<meta name="viewport" content="width=device-width"><title>Recommendation test</title>
+    <h1>Recommendation test</h1>
+    <a href="https://www.youtube.com/watch?v=c1UbW3cKGe0">First coffee card</a><br>
+    <a href="https://www.youtube.com/watch?v=zjkBMFhNj_g">Second lecture card</a>""")
+    with http.server.ThreadingHTTPServer(("127.0.0.1",18764),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root))) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        subprocess.run(["xcrun","simctl","openurl",sim,"http://127.0.0.1:18764/"],check=True)
+        for _ in range(4):
+            item=wait_for(["First coffee card","Continue","Not Now","Use Safari","Start Browsing"])
+            if item=="First coffee card": break
+            wait_for([item],click=True)
+        capture("01-safari")
+        open_picker()
+        wait_for(["Import this page to Home"],click=True)
+        for _ in range(5):
+            action=wait_for(["Use these Safari recommendations for your Home?","Continue in Yattee Dual","Open","Select videos"])
+            if action=="Select videos": break
+            if action=="Use these Safari recommendations for your Home?":
+                wait_for(["Import from Safari"],click=True)
+            else: wait_for([action],click=True)
+            time.sleep(.8)
+        capture("02-imported-home")
+        for label in ["Select videos",*labels,"Arrange"]:
+            wait_for([label],click=True)
+            time.sleep(.45)
+        wait_for(["Save"])
+        seen=list(dict.fromkeys(n.get("AXLabel") for n in tree() if n.get("AXLabel") in labels))
+        if seen!=labels: raise RuntimeError("Playlist editor order "+repr(seen))
+        capture("03-ordered-playlist")
+        wait_for(["Save"],click=True)
+        verify_storage()
+        print("PASS: Safari share, recommendation import, multi-selection, persisted playlist order",flush=True)
+try:
+    run()
+except Exception:
+    (evidence/"failure.json").write_text(json.dumps(tree()))
+    capture("failure")
+    raise
