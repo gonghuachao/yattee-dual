@@ -5,11 +5,15 @@ import functools
 import hashlib
 import http.server
 import json
+import os
 import re
 import subprocess
+import shutil
 import tempfile
+import tarfile
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 VIDEO_ID = "zjkBMFhNj_g"
@@ -232,6 +236,48 @@ def prepare(folder):
             print(f"Could not stage cold brew ({error}). Its tests will request the public source.", flush=True)
 
 
+def import_media(folder):
+    # Only a repository owner can supply the asset and the ephemeral passphrase.
+    # The passphrase and expected archive digest travel via a masked CI secret.
+    asset = os.environ["MEDIA_ASSET"]
+    if not re.fullmatch(r"[0-9]{1,24}", asset):
+        raise ValueError("Invalid asset ID")
+    access = json.loads(os.environ.pop("MEDIA_KEY"))
+    if access["asset"] != asset:
+        raise ValueError("Temporary media grant is for another asset")
+    password, expected = access["password"], access["digest"]
+    location = urllib.parse.urlsplit(access["location"])
+    if location.scheme != "https" or location.hostname not in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}:
+        raise ValueError("Unexpected asset storage host")
+    if not re.fullmatch(r"[0-9a-f]{64}", password) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Missing temporary test-media credentials")
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        sealed, archive = Path(tmp) / "sealed", Path(tmp) / "media.tar"
+        with urllib.request.urlopen(access["location"], timeout=120) as response, sealed.open("wb") as output:
+            if not 0 < int(response.headers["Content-Length"]) < 350_000_000:
+                raise ValueError("Unexpected encrypted media size")
+            shutil.copyfileobj(response, output)
+        subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
+                        "-pass", "env:MEDIA_PASSWORD", "-in", sealed, "-out", archive],
+                       env={**os.environ, "MEDIA_PASSWORD": password}, check=True)
+        with archive.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                raise ValueError("Test media archive digest mismatch")
+        files = {"details.json", "video.mp4", "audio.m4a", "en.vtt", "zh.vtt"}
+        allowed = files | {COLD_BREW_ID + "/" + name for name in files}
+        with tarfile.open(archive) as tar:
+            for member in tar:
+                if not member.isfile() or member.name not in allowed or member.size > 160_000_000:
+                    raise ValueError("Unexpected item in the test archive")
+                tar.extract(member, folder, filter="data")
+    for video_id in [VIDEO_ID, COLD_BREW_ID]:
+        source = folder if video_id == VIDEO_ID else folder / video_id
+        data = json.loads((source / "details.json").read_text())
+        if data["videoId"] != video_id or not (source / "video.mp4").is_file():
+            raise ValueError("Prepared test media is incomplete")
+        print(f"Verified temporary media for {video_id}, {data['lengthSeconds']} seconds", flush=True)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def __init__(self, *args, folder, **kwargs):
         self.folder = folder
@@ -310,11 +356,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "serve"))
+    parser.add_argument("action", choices=("prepare", "import", "serve"))
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args.folder)
+    elif args.action == "import":
+        import_media(args.folder)
     else:
         if not (args.folder / "details.json").is_file():
             raise SystemExit("Stage the lecture before starting the HTTP server")

@@ -2,6 +2,10 @@ name: Verify Yattee Dual
 on:
   workflow_dispatch:
     inputs:
+      media_asset:
+        description: Optional owner-supplied, encrypted draft asset for isolated playback tests
+        type: string
+        default: ''
       safari_only:
         description: Run just the Safari extension and playlist UI check
         type: boolean
@@ -59,10 +63,18 @@ jobs:
           xcrun simctl bootstatus "$device" -b
       - name: Prepare real captioned videos for playback and relaunch checks
         if: matrix.platform == 'iPad-simulator'
+        env:
+          MEDIA_ASSET: ${{ inputs.media_asset }}
+          MEDIA_KEY: ${{ secrets.IPAD_TEMPORARY_MEDIA_KEY }}
         run: |
           stage_dir=$(mktemp -d "$RUNNER_TEMP/lecture.XXXXXX")
           echo "LECTURE_STAGE=$stage_dir" >> "$GITHUB_ENV"
-          python3 scripts/stage-long-lecture.py prepare "$stage_dir"
+          if test -n "$MEDIA_ASSET"; then
+            python3 scripts/stage-long-lecture.py import "$stage_dir"
+          else
+            python3 scripts/stage-long-lecture.py prepare "$stage_dir"
+          fi
+          unset MEDIA_KEY
           nohup python3 scripts/stage-long-lecture.py serve "$stage_dir" > "$stage_dir/server.log" 2>&1 < /dev/null &
           echo $! > "$stage_dir/server.pid"
           for attempt in {1..25}; do
@@ -152,7 +164,7 @@ jobs:
         run: |
           xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -skip-testing:YatteeTests/YouTubeLivePlaybackTests -skip-testing:YatteeTests/YouTubeAppRelaunchTests -skip-testing:YatteeTests/YouTubeSystemPlaybackTests -skip-testing:YatteeTests/YouTubeQueueInteractionTests -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
       - name: Report iPad test results
-        if: always() && matrix.platform == 'iPad-simulator'
+        if: always() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.platform == 'iPad-simulator'
