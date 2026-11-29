@@ -95,6 +95,9 @@
 			exceptions = (
 				37A11F692EDC5DD700213864 /* Exceptions for "Yattee" folder in "Yattee" target */,
 			);
+			explicitFolders = (
+				SubtitleFonts,
+			);
 			path = Yattee;
 			sourceTree = "<group>";
 		};

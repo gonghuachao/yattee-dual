@@ -181,6 +181,8 @@ final class MPVClient: @unchecked Sendable {
     private var recentLogBuffer: [MPVLogLine] = []
     private let logBufferLock = NSLock()
     private let recentLogBufferCapacity = 32
+    // Only the serial mpv event loop reads or writes this timestamp.
+    private var nextFontWarning = ContinuousClock.now
 
     /// Callback for render updates (called when mpv wants to redraw)
     var onRenderUpdate: (() -> Void)?
@@ -250,6 +252,14 @@ final class MPVClient: @unchecked Sendable {
             text.removeLast()
         }
         guard !text.isEmpty else { return }
+
+        // libass retries missing glyphs on every frame. Forward one example
+        // without scheduling thousands of MainActor log tasks during playback.
+        if text.contains("failed to find any fallback with glyph") {
+            let now = ContinuousClock.now
+            guard now >= nextFontWarning else { return }
+            nextFontWarning = now.advanced(by: .seconds(5))
+        }
 
         let line = MPVLogLine(prefix: prefix, level: level, text: text)
 
@@ -565,6 +575,10 @@ final class MPVClient: @unchecked Sendable {
 
         // User agent for HTTP requests - use the user's configured setting
         setOptionSync("user-agent", SettingsManager.currentUserAgent())
+
+        if let font = BilingualSubtitleDocument.fontURL {
+            setOptionSync("sub-fonts-dir", font.deletingLastPathComponent().path)
+        }
 
         // Apply subtitle appearance settings
         applySubtitleSettings()

@@ -23,19 +23,41 @@ enum OfflineBilingualCaptions {
         }
         let cues = GoogleSubtitleTranslation.phrases(original)
         guard !cues.isEmpty else { throw DownloadError.downloadFailed(String(localized: "offline.noEnglish")) }
-        var translated: [BilingualSubtitleDocument.Cue] = []
+        let translated = try await translateBatches(cues) { batch in
+            try await GoogleSubtitleTranslation.translate(batch, session: session)
+        }
+        return try BilingualSubtitleDocument.render(primary: cues, secondary: translated)
+    }
+
+    static func translateBatches(
+        _ cues: [BilingualSubtitleDocument.Cue],
+        translate: @escaping GoogleCaptionWindow.Translate
+    ) async throws -> [BilingualSubtitleDocument.Cue] {
+        var batches: [Range<Int>] = []
         var start = 0
         while start < cues.count {
             var end = start + 1
             var bytes = cues[start].text.utf8.count
-            while end < cues.count, end-start < 32, bytes + cues[end].text.utf8.count <= 4500 {
+            while end < cues.count, end - start < 32, bytes + cues[end].text.utf8.count <= 4500 {
                 bytes += cues[end].text.utf8.count
                 end += 1
             }
-            translated += try await GoogleSubtitleTranslation.translate(cues[start..<end], session: session)
+            batches.append(start..<end)
             start = end
         }
-        try Task.checkCancellation()
-        return try BilingualSubtitleDocument.render(primary: cues, secondary: translated)
+        return try await withThrowingTaskGroup(of: (Int, [BilingualSubtitleDocument.Cue]).self) { group in
+            var results = Array(repeating: [BilingualSubtitleDocument.Cue](), count: batches.count)
+            for (index, range) in batches.enumerated() {
+                try Task.checkCancellation()
+                if index >= 2, let (finished, translated) = try await group.next() {
+                    results[finished] = translated
+                }
+                group.addTask { (index, try await translate(cues[range])) }
+            }
+            for try await (finished, translated) in group {
+                results[finished] = translated
+            }
+            return results.flatMap { $0 }
+        }
     }
 }

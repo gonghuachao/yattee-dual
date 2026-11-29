@@ -138,14 +138,14 @@ actor GoogleCaptionWindow {
                 guard translated.count == j-i else { throw GoogleSubtitleTranslation.Failure.invalidResponse }
                 for (index, cue) in zip(i..<j, translated) { entry?.chinese[index] = cue.text }
                 guard let updated = entry else { throw CancellationError() }
-                await cache?.save(updated, key: key)
-                try Task.checkCancellation()
                 changed = true
                 if !shown {
                     try await publishAvailable(updated.chinese)
                     shown = true
                     changed = false
                 }
+                await cache?.save(updated, key: key)
+                try Task.checkCancellation()
                 i = j
             }
         }

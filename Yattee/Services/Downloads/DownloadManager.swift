@@ -284,6 +284,11 @@ final class DownloadManager: NSObject {
         suppressStartToast: Bool = false
     ) async throws {
         if bilingualOffline {
+            if let existing = completedDownloads.first(where: { $0.videoID == video.id }),
+               let path = existing.localCaptionPath, path == existing.id.uuidString + "_en-zh.ass",
+               fileManager.fileExists(atPath: downloadsDirectory().appendingPathComponent(path).path) {
+                return
+            }
             guard preparingBilingual.insert(video.id).inserted else { throw DownloadError.alreadyDownloading }
         }
         defer { if bilingualOffline { preparingBilingual.remove(video.id) } }

@@ -9,6 +9,17 @@ import Foundation
 import CoreText
 
 enum BilingualSubtitleDocument {
+    static let chineseFamily = "Noto Sans CJK SC"
+    static let fontURL = Bundle.main.url(forResource: "NotoSansCJKsc-Regular", withExtension: "otf", subdirectory: "SubtitleFonts")
+    private static func makeChineseFont() -> CTFont {
+        if let fontURL,
+           let descriptors = CTFontManagerCreateFontDescriptorsFromURL(fontURL as CFURL) as? [CTFontDescriptor],
+           let first = descriptors.first {
+            return CTFontCreateWithFontDescriptor(first, 28, nil)
+        }
+        return CTFontCreateWithName("PingFangSC-Regular" as CFString, 28, nil)
+    }
+
     struct Cue: Codable, Equatable, Sendable { let start: Int; let end: Int; let text: String }
 
     static func cues(_ input: String, wordTiming: Bool = false) -> [Cue] {
@@ -107,14 +118,14 @@ enum BilingualSubtitleDocument {
         """
         let boundaries = Set((a + b).flatMap { [$0.start, $0.end] }).sorted()
         let latin = CTFontCreateWithName("Helvetica Neue" as CFString, 28, nil)
-        let chinese = CTFontCreateWithName("PingFangSC-Regular" as CFString, 28, nil)
+        let chineseFont = makeChineseFont()
         func time(_ n: Int) -> String { String(format: "%d:%02d:%02d.%02d", n / 360000, n / 6000 % 60, n / 100 % 60, n % 100) }
         var i = 0, j = 0
         for (start, end) in zip(boundaries, boundaries.dropFirst()) {
             while i + 1 < a.count && a[i + 1].start <= start { i += 1 }
             while j + 1 < b.count && b[j + 1].start <= start { j += 1 }
             let upper = a[i].start <= start && start < a[i].end ? lines(a[i].text, font: latin) : []
-            let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chinese) : []
+            let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chineseFont) : []
             let rows = upper + lower
             guard let width = rows.map(\.1).max() else { continue }
             let w = width + 48, h = rows.count * 39 + 20, r = 15, k = 7
@@ -123,7 +134,7 @@ enum BilingualSubtitleDocument {
             let columns = "\(time(start)),\(time(end)),Base,,0,0,0,,"
             output += "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
             for (index, row) in rows.enumerated() {
-                let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fnPingFang SC\\c&HFFFFFF&"
+                let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\c&HFFFFFF&"
                 output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + 10 + index * 39))\(style)}\(row.0)\n"
             }
         }

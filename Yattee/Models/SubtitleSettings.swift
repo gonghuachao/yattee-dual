@@ -31,7 +31,7 @@ enum SubtitleFont: String, Codable, Hashable, Sendable, CaseIterable {
     var mpvFontName: String {
         switch self {
         case .sansSerif:
-            return "sans-serif"
+            return BilingualSubtitleDocument.fontURL == nil ? "sans-serif" : BilingualSubtitleDocument.chineseFamily
         case .serif:
             return "serif"
         case .monospaced:

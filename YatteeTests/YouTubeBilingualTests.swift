@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import CoreText
 import Testing
 @testable import Yattee
 
@@ -72,6 +73,29 @@ struct YouTubeBilingualTests {
         #expect(cues.map(\.text) == ["Hello there.", "Cold brew."])
         #expect(cues.map(\.start) == [152, 301])
         #expect(cues.map(\.end) == [301, 400])
+    }
+
+    @Test func nativeSubtitleFontContainsDistinctChineseGlyphs() throws {
+        let url = try #require(Bundle.main.url(forResource: "NotoSansCJKsc-Regular", withExtension: "otf", subdirectory: "SubtitleFonts"))
+        let descriptors = try #require(CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])
+        let descriptor = try #require(descriptors.first)
+        let font = CTFontCreateWithFontDescriptor(descriptor, 28, nil)
+        let family = CTFontCopyFamilyName(font) as String
+        let ass = try BilingualSubtitleDocument.render(primary: english, secondary: chinese)
+        #expect(ass.contains("\\fn" + family))
+        let characters = Array("你好世界".utf16)
+        var glyphs = Array(repeating: CGGlyph(0), count: characters.count)
+        #expect(CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count))
+        #expect(Set(glyphs).count == characters.count)
+    }
+
+    @Test func offlineBatchesKeepCueOrder() async throws {
+        let cues = (0..<97).map { BilingualSubtitleDocument.Cue(start: $0 * 100, end: ($0 + 1) * 100, text: "Line " + String($0)) }
+        let translated = try await OfflineBilingualCaptions.translateBatches(cues) { batch in
+            if batch.startIndex == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            return Array(batch)
+        }
+        #expect(translated == cues)
     }
 
     @MainActor @Test func nativeFrameHasYellowOverWhiteAtBottom() async throws {
