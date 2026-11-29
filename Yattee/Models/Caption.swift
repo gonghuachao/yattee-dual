@@ -23,7 +23,13 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     /// same language remain distinguishable from API captions and each other.
     var pickedFileName: String? = nil
 
-    var isYouTubeTranslation: Bool { url.scheme == "yattee-translation" }
+    var isTranslation: Bool { url.scheme == "yattee-translation" }
+    var isGoogleTranslation: Bool { isTranslation && url.host == "google" }
+
+    static func googleTranslation(target: String) -> Caption {
+        Caption(label: String(localized: "captions.google.label"), languageCode: target,
+                url: URL(string: "yattee-translation://google")!)
+    }
 
     static func youtubeTranslation(target: String) -> Caption {
         Caption(label: String(localized: "captions.youtube.label"), languageCode: target,
@@ -49,7 +55,7 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
 
     /// Formatted display name for the caption
     var displayName: String {
-        if isYouTubeTranslation {
+        if isTranslation {
             let name = Locale.current.localizedString(forIdentifier: languageCode) ?? languageCode
             return name + " · " + label
         }

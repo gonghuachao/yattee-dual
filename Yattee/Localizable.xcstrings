@@ -55,6 +55,54 @@
         }
       }
     },
+    "captions.google.label" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Translate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 翻译"
+          }
+        }
+      }
+    },
+    "captions.google.loading" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translating English captions with Google…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在用 Google 翻译英文字幕…"
+          }
+        }
+      }
+    },
+    "captions.google.unavailable" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google subtitle translation is unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法获取 Google 字幕翻译。"
+          }
+        }
+      }
+    },
     "captions.youtube.label" : {
       "localizations" : {
         "en" : {

@@ -84,6 +84,44 @@ struct YouTubeBilingualTests {
     }
 
     #if os(iOS)
+    #if targetEnvironment(simulator)
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+    func coldBrewRecommendationShowsGoogleCaptions() async throws {
+        let app = AppEnvironment.shared
+        let player = app.playerService
+        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
+        app.instancesManager.add(instance)
+        defer {
+            player.stop()
+            app.instancesManager.remove(instance)
+        }
+        let watch = URL(string: "https://www.youtube.com/watch?v=c1UbW3cKGe0")!
+        app.navigationCoordinator.openYouTubeRecommendation(watch, in: app)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(80))
+        while ContinuousClock.now < deadline {
+            if player.state.currentTime >= 1.52, player.currentCaption?.languageCode == "en",
+               player.secondaryCaption?.isGoogleTranslation == true,
+               let file = player.bilingualPlayback.prepared?.url,
+               player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) {
+                let document = try String(contentsOf: file, encoding: .utf8)
+                let english = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&H00FFFF&"#) }
+                let chinese = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&HFFFFFF&"#) }
+                let firstEnglish = try #require(english.first { $0.lowercased().contains("cold brew") })
+                let bounds = firstEnglish.components(separatedBy: ",").prefix(3)
+                let matching = chinese.contains { row in
+                    row.components(separatedBy: ",").prefix(3).elementsEqual(bounds) &&
+                    row.range(of: #"[\p{Han}]"#, options: .regularExpression) != nil
+                }
+                try #require(matching)
+                try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("cold-brew-verified"))
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        Issue.record("Recommendation playback did not select the real timed bilingual track before the deadline")
+    }
+    #endif
+
     @Test func recommendationsAreDeduplicatedAndRejectForeignLinks() {
         let raw = #"[{"id":"a_B-c9d8e7F","title":"One"},{"id":"a_B-c9d8e7F","title":"Again"},{"id":"https://other","title":"Other"}]"#
         #expect(YouTubeRecommendation.decode(Data(raw.utf8)).map(\.title) == ["One"])

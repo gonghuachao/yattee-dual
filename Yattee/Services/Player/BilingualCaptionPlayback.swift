@@ -34,7 +34,7 @@ final class BilingualCaptionPlayback {
         guard let prepared, prepared.url.standardizedFileURL == url.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: prepared.url)
         self.prepared = nil
-        message = String(localized: "captions.youtube.unavailable")
+        message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
     func update(_ next: Selection?, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor () -> Void) {
@@ -42,22 +42,20 @@ final class BilingualCaptionPlayback {
         reset()
         guard let next else { return }
         selection = next
-        if next.secondary.isYouTubeTranslation { message = String(localized: "captions.youtube.loading") }
+        if next.secondary.isGoogleTranslation { message = String(localized: "captions.google.loading") }
+        else if next.secondary.isTranslation { message = String(localized: "captions.youtube.loading") }
         work = Task {
             do {
-                let (content, ext) = try await Self.document(next)
-                try Task.checkCancellation()
-                guard selection == next else { return }
-                let file = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
-                try content.write(to: file, atomically: true, encoding: .utf8)
-                prepared = Caption(label: next.secondary.label, languageCode: next.secondary.languageCode, url: file)
-                message = nil
-                onChange()
+                let (content, ext) = try await Self.document(next) { opening, ext in
+                    try await self.install(opening, ext: ext, for: next, onChange: onChange)
+                }
+                try install(content, ext: ext, for: next, onChange: onChange)
             } catch {
                 guard !Task.isCancelled, selection == next else { return }
-                if next.secondary.isYouTubeTranslation {
-                    if case YouTubeTranslatedCaptions.Failure.limited = error {
+                if next.secondary.isTranslation {
+                    if next.secondary.isGoogleTranslation {
+                        message = String(localized: "captions.google.unavailable")
+                    } else if case YouTubeTranslatedCaptions.Failure.limited = error {
                         message = String(localized: "captions.youtube.limited")
                     } else {
                         message = String(localized: "captions.youtube.unavailable")
@@ -68,11 +66,35 @@ final class BilingualCaptionPlayback {
         }
     }
 
-    private nonisolated static func document(_ pair: Selection) async throws -> (String, String) {
+    private func install(_ content: String, ext: String, for pair: Selection, onChange: @MainActor () -> Void) throws {
+        try Task.checkCancellation()
+        guard selection == pair else { throw CancellationError() }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
+        try content.write(to: file, atomically: true, encoding: .utf8)
+        let previous = prepared
+        prepared = Caption(label: pair.secondary.label, languageCode: pair.secondary.languageCode, url: file)
+        message = nil
+        onChange()
+        if let previous { try? FileManager.default.removeItem(at: previous.url) }
+    }
+
+    private nonisolated static func document(_ pair: Selection, onOpening: @escaping @Sendable (String, String) async throws -> Void) async throws -> (String, String) {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
+        if pair.secondary.isGoogleTranslation {
+            guard pair.source.pickedFileName == nil, ["http", "https"].contains(pair.source.url.scheme),
+                  DualSubtitlePreferences.languageKey(pair.source.languageCode) == "en",
+                  DualSubtitlePreferences.languageKey(pair.secondary.languageCode) == "zh-Hans" else { throw GoogleSubtitleTranslation.Failure.unavailable }
+            let original = try await readCaption(pair.source, session: session)
+            let ext = pair.primary == nil ? "vtt" : "ass"
+            let text = try await GoogleSubtitleTranslation.document(original: original, bilingual: pair.primary != nil, session: session) {
+                try await onOpening($0, ext)
+            }
+            return (text, ext)
+        }
         let secondary: String
-        if pair.secondary.isYouTubeTranslation {
+        if pair.secondary.isTranslation {
             secondary = try await YouTubeTranslatedCaptions.fetch(videoID: pair.videoID, source: pair.source, target: pair.secondary.languageCode)
         } else {
             secondary = try await readCaption(pair.secondary, session: session)

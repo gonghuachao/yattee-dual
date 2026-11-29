@@ -9,9 +9,9 @@ import Foundation
 import CoreText
 
 enum BilingualSubtitleDocument {
-    struct Cue { let start: Int; let end: Int; let text: String }
+    struct Cue: Sendable { let start: Int; let end: Int; let text: String }
 
-    static func cues(_ input: String) -> [Cue] {
+    static func cues(_ input: String, freshRollingLines: Bool = false) -> [Cue] {
         func timestamp(_ text: Substring) -> Int? {
             let pieces = text.replacingOccurrences(of: ",", with: ".").split(separator: ":")
             guard (2...3).contains(pieces.count) else { return nil }
@@ -29,7 +29,10 @@ enum BilingualSubtitleDocument {
             guard let i = rows.firstIndex(where: { $0.contains("-->") }) else { return nil }
             let times = rows[i].split(whereSeparator: \.isWhitespace)
             guard times.count >= 3, times[1] == "-->", let start = timestamp(times[0]), let end = timestamp(times[2]), end > start else { return nil }
-            let text = rows.dropFirst(i + 1).joined(separator: " ")
+            let content = rows.dropFirst(i + 1)
+            // In YouTube rolling ASR cues only the timestamped line has new words.
+            let fresh = freshRollingLines ? content.last(where: { $0.contains("<c>") }) : nil
+            let text = (fresh ?? content.joined(separator: " "))
                 .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
                 .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
                 .replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")
@@ -58,7 +61,10 @@ enum BilingualSubtitleDocument {
     }
 
     static func render(primary: String, secondary: String) throws -> String {
-        let a = cues(primary), b = cues(secondary)
+        try render(primary: cues(primary), secondary: cues(secondary))
+    }
+
+    static func render(primary a: [Cue], secondary b: [Cue]) throws -> String {
         guard !a.isEmpty, !b.isEmpty else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
         var output = """
         [Script Info]

@@ -84,8 +84,12 @@ final class PlayerService {
     var secondaryCaptionOptions: [Caption] {
         var options = DualSubtitlePreferences.secondaryOptions(in: availableCaptions, primary: currentCaption)
         if let target = settingsManager?.dualSubtitlePreferences.secondaryLanguage,
-           let source = translationSource, source.pickedFileName == nil,
+           let source = translationSource, source.pickedFileName == nil, !source.url.isFileURL,
            DualSubtitlePreferences.languageKey(source.languageCode) != DualSubtitlePreferences.languageKey(target) {
+            if DualSubtitlePreferences.languageKey(source.languageCode) == "en",
+               DualSubtitlePreferences.languageKey(target) == "zh-Hans" {
+                options.append(.googleTranslation(target: target))
+            }
             options.append(.youtubeTranslation(target: target))
         }
         return options
@@ -1557,7 +1561,7 @@ final class PlayerService {
         guard dualCaptionsReady, usesDualSubtitles, let mpv = currentBackend as? MPVBackend else { return }
         let request: BilingualCaptionPlayback.Selection?
         if let video = state.currentVideo, let secondaryCaption, let source = translationSource ?? currentCaption,
-           currentCaption != nil || secondaryCaption.isYouTubeTranslation {
+           currentCaption != nil || secondaryCaption.isTranslation {
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source)
         } else { request = nil }
         bilingualPlayback.update(request, onFailure: { [weak self] message in
@@ -1566,7 +1570,7 @@ final class PlayerService {
         if let styled = bilingualPlayback.prepared, currentCaption != nil {
             mpv.applySubtitlePair(primary: styled, secondary: nil, embeddedPrimary: nil, tracks: embeddedTracks)
         } else {
-            let secondary = secondaryCaption?.isYouTubeTranslation == true ? bilingualPlayback.prepared : secondaryCaption
+            let secondary = secondaryCaption?.isTranslation == true ? bilingualPlayback.prepared : secondaryCaption
             mpv.applySubtitlePair(primary: currentCaption, secondary: secondary,
                                   embeddedPrimary: desiredEmbeddedSubtitleTrackID, tracks: embeddedTracks)
         }
