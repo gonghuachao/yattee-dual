@@ -77,6 +77,15 @@ enum BilingualSubtitleDocument {
         return result.sorted { $0.start < $1.start }
     }
 
+    private static func measurementFont(_ font: CTFont) -> CTFont {
+        // libass normalizes the font's ascender-to-descender height to the ASS
+        // size. Core Text takes an em size; measuring at the unadjusted size
+        // makes the backing panel too wide, especially for Noto CJK.
+        let size = CTFontGetSize(font)
+        let height = CTFontGetAscent(font) + CTFontGetDescent(font)
+        return CTFontCreateCopyWithAttributes(font, size * size / max(1, height), nil, nil)
+    }
+
     private static func lines(_ text: String, font: CTFont) -> [(String, Int)] {
         let attr = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
         let setter = CTTypesetterCreateWithAttributedString(attr)
@@ -111,14 +120,14 @@ enum BilingualSubtitleDocument {
         ScaledBorderAndShadow: yes
         [V4+ Styles]
         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-        Style: Base,Helvetica Neue,34,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1
+        Style: Base,Helvetica Neue,33,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1
         [Events]
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         """
         let boundaries = Set((a + b).flatMap { [$0.start, $0.end] }).sorted()
-        let latin = CTFontCreateWithName("Helvetica Neue" as CFString, 34, nil)
-        let chineseFont = makeChineseFont()
+        let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
+        let chineseFont = measurementFont(makeChineseFont())
         func time(_ n: Int) -> String { String(format: "%d:%02d:%02d.%02d", n / 360000, n / 6000 % 60, n / 100 % 60, n % 100) }
         var i = 0, j = 0
         for (start, end) in zip(boundaries, boundaries.dropFirst()) {
@@ -134,8 +143,9 @@ enum BilingualSubtitleDocument {
             let columns = "\(time(start)),\(time(end)),Base,,0,0,0,,"
             output += "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
             for (index, row) in rows.enumerated() {
+                let inset = index < upper.count ? 14 : 10
                 let style = index < upper.count ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\fs39\\c&HFFFFFF&"
-                output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + 8 + index * 44))\(style)}\(row.0)\n"
+                output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + inset + index * 44))\(style)}\(row.0)\n"
             }
         }
         return output
