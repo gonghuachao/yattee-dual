@@ -89,6 +89,28 @@ struct YouTubeBilingualTests {
         #expect(Set(glyphs).count == characters.count)
     }
 
+    @Test func cdnRangesValidateOffsetsAndDiscardOnlyAnIncompleteTail() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let block = CDNDownloadRange.block
+        let url = try #require(URL(string: "https://example.googlevideo.com/videoplayback?clen=\(block + 3)&itag=136&lmt=123"))
+        let range = try #require(CDNDownloadRange(url: url, downloadID: UUID(), phase: "video", directory: directory))
+        let chunk = directory.appendingPathComponent("response")
+        try Data(repeating: 0x37, count: Int(block)).write(to: chunk)
+        try range.append(chunk, offset: 0, contentRange: "bytes 0-\(block-1)/\(range.total)")
+        #expect(throws: URLError.self) { try range.append(chunk, offset: 0, contentRange: nil) }
+        let file = try FileHandle(forWritingTo: range.partial)
+        try file.seekToEnd()
+        try file.write(contentsOf: Data([0]))
+        try file.close()
+        #expect(try range.nextOffset() == block)
+        try Data([1, 2, 3]).write(to: chunk)
+        try range.append(chunk, offset: block, contentRange: "bytes \(block)-\(block+2)/\(range.total)")
+        #expect(try range.nextOffset() == range.total)
+        #expect(try Data(contentsOf: range.partial).suffix(3) == Data([1, 2, 3]))
+    }
+
     @Test func offlineEncodeKeepsResolutionFrameRateAndHardwareDecode() {
         func stream(_ codec: String, _ size: Int64, fps: Int = 30, resolution: StreamResolution = .p720) -> Stream {
             Stream(url: URL(fileURLWithPath: "/movie"), resolution: resolution, format: "mp4",

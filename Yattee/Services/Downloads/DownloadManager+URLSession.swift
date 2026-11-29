@@ -17,7 +17,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
     private nonisolated func parseTaskDescription(_ description: String?) -> (downloadID: UUID, phase: DownloadPhase)? {
         guard let description else { return nil }
         let parts = description.split(separator: ":")
-        guard parts.count == 2,
+        guard (parts.count == 2 || (parts.count == 3 && parts[2] == "range")),
               let uuid = UUID(uuidString: String(parts[0])),
               let phase = DownloadPhase(rawValue: String(parts[1])) else {
             // Fallback: try parsing as just UUID for backward compatibility
@@ -73,7 +73,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
             }
 
             // Check for non-success status codes
-            if statusCode < 200 || statusCode >= 300 {
+            if !(200..<300).contains(statusCode) && !(statusCode == 416 && downloadTask.taskDescription?.hasSuffix(":range") == true) {
                 Task { @MainActor in
                     LoggingService.shared.logDownloadError(
                         "[Downloads] Server error HTTP \(statusCode) (\(taskInfo.phase))"
@@ -104,7 +104,18 @@ extension DownloadManager: URLSessionDownloadDelegate {
             .appendingPathComponent(UUID().uuidString + "." + originalExtension)
 
         do {
-            try FileManager.default.copyItem(at: location, to: tempURL)
+            try FileManager.default.moveItem(at: location, to: tempURL)
+            if downloadTask.taskDescription?.hasSuffix(":range") == true {
+                let http = downloadTask.response as? HTTPURLResponse
+                let contentRange = http?.value(forHTTPHeaderField: "Content-Range")
+                let offset = CDNDownloadRange.requestedOffset(downloadTask.originalRequest)
+                let status = http?.statusCode, id = downloadTask.taskIdentifier
+                Task { @MainActor in
+                    self.finishRange(offset: offset, status: status, contentRange: contentRange, file: tempURL,
+                                     downloadID: taskInfo.downloadID, phase: taskInfo.phase, taskID: id)
+                }
+                return
+            }
             let capturedExpectedBytes = expectedBytes
             Task { @MainActor in
                 self.handleDownloadCompletion(downloadID: taskInfo.downloadID, phase: taskInfo.phase, location: tempURL, expectedBytes: capturedExpectedBytes)
@@ -161,12 +172,23 @@ extension DownloadManager: URLSessionDownloadDelegate {
             effectiveTotalBytes = totalBytesExpectedToWrite
         }
 
+        var written = totalBytesWritten
+        var wholeSize = effectiveTotalBytes
+        if downloadTask.taskDescription?.hasSuffix(":range") == true,
+           let request = downloadTask.originalRequest, let url = request.url,
+           let range = CDNDownloadRange(url: url, downloadID: taskInfo.downloadID, phase: taskInfo.phase.rawValue),
+           let offset = CDNDownloadRange.requestedOffset(request) {
+            wholeSize = range.total
+            let base = (downloadTask.response as? HTTPURLResponse)?.statusCode == 206 ? offset : 0
+            written = min(base + totalBytesWritten, range.total - 1)
+        }
+        let received = written, expected = wholeSize
         Task { @MainActor in
             self.handleDownloadProgress(
                 downloadID: taskInfo.downloadID,
                 phase: taskInfo.phase,
-                bytesWritten: totalBytesWritten,
-                totalBytes: effectiveTotalBytes
+                bytesWritten: received,
+                totalBytes: expected
             )
         }
     }

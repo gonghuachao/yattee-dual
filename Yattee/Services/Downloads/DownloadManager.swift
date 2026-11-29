@@ -844,6 +844,11 @@ final class DownloadManager: NSObject {
         // Remove from batch tracking if this was a batch download
         batchDownloadIDs.remove(download.id)
 
+        for (phase, url) in [("video", Optional(download.streamURL)), ("audio", download.audioStreamURL)] {
+            if let url, let range = CDNDownloadRange(url: url, downloadID: download.id, phase: phase) {
+                try? fileManager.removeItem(at: range.partial)
+            }
+        }
         // Clean up partial files
         if let path = download.localVideoPath {
             try? fileManager.removeItem(at: downloadsDirectory().appendingPathComponent(path))

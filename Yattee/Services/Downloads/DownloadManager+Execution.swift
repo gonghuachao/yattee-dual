@@ -124,7 +124,8 @@ extension DownloadManager {
         url: URL,
         phase: DownloadPhase,
         resumeData: Data?,
-        httpHeaders: [String: String]? = nil
+        httpHeaders: [String: String]? = nil,
+        allowRanges: Bool = true
     ) {
         guard urlSession != nil else {
             LoggingService.shared.logDownloadError(
@@ -141,7 +142,21 @@ extension DownloadManager {
 
         let task: URLSessionDownloadTask
 
-        if let resumeData {
+        let range = allowRanges && httpHeaders?.keys.contains(where: { $0.lowercased() == "range" }) != true
+            ? CDNDownloadRange(url: url, downloadID: downloadID, phase: phase.rawValue) : nil
+        let offset: Int64
+        do {
+            offset = try range?.nextOffset() ?? 0
+            if let range, offset == range.total {
+                handleDownloadCompletion(downloadID: downloadID, phase: phase, location: range.partial, expectedBytes: range.total)
+                return
+            }
+        } catch {
+            handleDownloadError(downloadID: downloadID, phase: phase, error: error)
+            return
+        }
+
+        if let resumeData, range == nil {
             let (resumeTask, caughtException) = makeDownloadTask { $0.downloadTask(withResumeData: resumeData) }
 
             guard let resumeTask else {
@@ -160,7 +175,7 @@ extension DownloadManager {
         } else {
             // Starting fresh without resumeData - reset progress for this phase
             // to avoid jumping when saved progress conflicts with new URLSession progress
-            if let index = activeDownloads.firstIndex(where: { $0.id == downloadID }) {
+            if offset == 0, let index = activeDownloads.firstIndex(where: { $0.id == downloadID }) {
                 switch phase {
                 case .video:
                     activeDownloads[index].videoProgress = 0
@@ -183,6 +198,8 @@ extension DownloadManager {
                 }
             }
 
+            if let range { request.setValue("bytes=\(offset)-\(range.end(offset))", forHTTPHeaderField: "Range") }
+
             let (newTask, caughtException) = makeDownloadTask { $0.downloadTask(with: request) }
 
             guard let newTask else {
@@ -200,7 +217,7 @@ extension DownloadManager {
             task = newTask
         }
 
-        task.taskDescription = "\(downloadID.uuidString):\(phase.rawValue)"
+        task.taskDescription = "\(downloadID.uuidString):\(phase.rawValue)" + (range == nil ? "" : ":range")
         setTaskInfo(downloadID, phase: phase, forTask: task.taskIdentifier)
 
         // Store task in appropriate dictionary
@@ -220,6 +237,33 @@ extension DownloadManager {
             details: "taskID: \(task.taskIdentifier), URL: \(url.host ?? "unknown")"
         )
         task.resume()
+    }
+
+    /// The delegate has already moved the response out of URLSession's temporary directory.
+    func finishRange(offset: Int64?, status: Int?, contentRange: String?,
+                     file: URL, downloadID: UUID, phase: DownloadPhase, taskID: Int) {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let activeTask = phase == .video ? videoTasks[downloadID] : audioTasks[downloadID]
+        guard activeTask?.taskIdentifier == taskID,
+              let download = activeDownloads.first(where: { $0.id == downloadID && $0.status == .downloading }),
+              let url = phase == .video ? download.streamURL : download.audioStreamURL,
+              let range = CDNDownloadRange(url: url, downloadID: downloadID, phase: phase.rawValue) else { return }
+        do {
+            if status == 200 {
+                let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+                guard (attrs[.size] as? NSNumber)?.int64Value == range.total else { throw URLError(.badServerResponse) }
+                try? FileManager.default.removeItem(at: range.partial)
+                try FileManager.default.moveItem(at: file, to: range.partial)
+            } else if status == 206, let offset {
+                try range.append(file, offset: offset, contentRange: contentRange)
+            } else {
+                throw URLError(.badServerResponse)
+            }
+            startStreamDownload(downloadID: downloadID, url: url, phase: phase, resumeData: nil, httpHeaders: download.httpHeaders)
+        } catch {
+            try? FileManager.default.removeItem(at: range.partial)
+            startStreamDownload(downloadID: downloadID, url: url, phase: phase, resumeData: nil, httpHeaders: download.httpHeaders, allowRanges: false)
+        }
     }
 
     // MARK: - Progress Handling
