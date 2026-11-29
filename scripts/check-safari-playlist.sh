@@ -29,23 +29,24 @@ tap 'Select videos'
 tap 'Second lecture card'
 tap 'First coffee card'
 tap 'Arrange'
-# The accessibility tree lists the visible playlist-editor rows in selection order.
-for _ in {1..12}; do
-    axe describe-ui --udid "$sim" > "$RUNNER_TEMP/playlist-editor.json"
-    if grep -q '"AXLabel"[[:space:]]*:[[:space:]]*"Save"' "$RUNNER_TEMP/playlist-editor.json"; then break; fi
-    sleep 1
-done
-python3 - "$RUNNER_TEMP/playlist-editor.json" <<'PY'
-import json, sys
-labels = []
-def collect(value):
-    if isinstance(value, dict):
-        if value.get("AXLabel") in ("First coffee card", "Second lecture card"):
-            labels.append(value["AXLabel"])
-        for item in value.values(): collect(item)
-    elif isinstance(value, list):
-        for item in value: collect(item)
-collect(json.load(open(sys.argv[1])))
-assert list(dict.fromkeys(labels)) == ["Second lecture card", "First coffee card"], labels
-PY
+# The accessibility tree may enumerate background cards or duplicate each
+# row. The persisted item order is the behavior the playlist actually uses.
 tap 'Save'
+container=$(xcrun simctl get_app_container "$sim" "$app" data)
+python3 - "$container" <<'SQLTEST'
+from pathlib import Path
+import sqlite3, sys, time
+folder=Path(sys.argv[1])/"Library"/"Application Support"
+expected=["zjkBMFhNj_g","c1UbW3cKGe0"]
+for _ in range(20):
+    for store in folder.rglob("*"):
+        if store.suffix not in (".sqlite",".store") or not store.is_file(): continue
+        with sqlite3.connect(store.as_uri()+"?mode=ro",uri=True) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='ZLOCALPLAYLISTITEM'").fetchone(): continue
+            rows=db.execute("SELECT ZPLAYLIST,ZVIDEOID FROM ZLOCALPLAYLISTITEM ORDER BY ZSORTORDER").fetchall()
+            if any([video for playlist, video in rows if playlist==parent]==expected for parent,_ in rows if parent):
+                print("Verified the saved two-video playlist in selection order")
+                sys.exit(0)
+    time.sleep(.5)
+raise SystemExit("Saved playlist did not contain the two imported videos in selection order")
+SQLTEST
