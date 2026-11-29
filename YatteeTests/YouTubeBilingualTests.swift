@@ -266,11 +266,13 @@ private func coldBrewSource() async -> URL {
     }
 }
 
-@Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
+@Suite("iPad queue interaction", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeQueueInteractionTests {
     @MainActor @Test func playerOpensFullscreenAndReordersUpNext() async throws {
         try await IPadPlayerAcceptance.checkFullscreenAndQueueDrag()
     }
+}
 
+@Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test
     func coldBrewRecommendationShowsBilingualCaptions() async throws {
         let app = AppEnvironment.shared

@@ -52,6 +52,18 @@ def download_track(track, dest, deadline):
         raise ValueError("Unexpected media format")
     proxy = UPSTREAM + remote.path + "?" + remote.query
     candidates = list(dict.fromkeys([url, proxy]))
+    # Some Invidious instances return the complete media file for a Range request.
+    # Accept a verified full response as the app's background downloader does.
+    for origin in candidates:
+        try:
+            curl(origin, "--output", str(dest), "--max-filesize", str(total), timeout=40)
+            if dest.stat().st_size == total:
+                with dest.open("rb") as f:
+                    if f.read(8)[4:] == b"ftyp":
+                        print(f"Staged complete itag {track['itag']}, {total} bytes", flush=True)
+                        return
+        except (OSError, subprocess.SubprocessError):
+            pass
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp, dest.open("wb") as output:
         headers = Path(tmp) / "headers"
         part = Path(tmp) / "part"
@@ -212,7 +224,7 @@ def prepare(folder):
                          ["BilingualSubtitleDocument", "GoogleSubtitleTranslation", "YouTubeTranslatedCaptions"]]
         source_files += [ROOT / f"Yattee/Models/{name}.swift" for name in ["Caption", "DualSubtitlePreferences"]]
         source_files += sorted((ROOT / "Yattee/ThirdParty/YouTubeTranscript").glob("*.swift"))
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "6", *source_files, "-o", exe], check=True, timeout=90)
+        subprocess.run(["xcrun", "swiftc", "-whole-module-optimization", "-swift-version", "6", *source_files, "-o", exe], check=True, timeout=420)
         prepare_video(folder, VIDEO_ID, exe)
         try:
             prepare_video(folder / COLD_BREW_ID, COLD_BREW_ID, exe)
