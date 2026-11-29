@@ -35,7 +35,6 @@ final class NavigationCoordinator {
         environment.playerService.openVideo(video, startTime: startTime, forceStartTime: startTime != nil)
     }
 
-    var didConsiderPersonalHome = false
     var personalHomePresented = false
     var personalHomePlayback: LinkAction?
 

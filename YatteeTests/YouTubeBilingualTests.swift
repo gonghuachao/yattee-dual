@@ -9,7 +9,7 @@ import Foundation
 import Testing
 @testable import Yattee
 
-@Suite("YouTube bilingual playback")
+@Suite("YouTube bilingual playback", .serialized)
 struct YouTubeBilingualTests {
     private let english = "WEBVTT\nLanguage: en\n\n00:00:00.000 --> 00:00:20.000\nHello <00:00:01.010><c>world</c>\n"
     private let chinese = "WEBVTT\nLanguage: zh-Hans\n\n00:00:00.000 --> 00:00:20.000\n你好，世界\n"
@@ -147,6 +147,62 @@ struct YouTubeBilingualTests {
             try await Task.sleep(for: .milliseconds(200))
         }
         Issue.record("Recommendation playback did not select the real timed bilingual track before the deadline")
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_LIVE_CAPTIONS"] == "1"))
+    func longRecommendationSeekAndReopen() async throws {
+        let app = AppEnvironment.shared
+        let player = app.playerService
+        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
+        app.instancesManager.add(instance)
+        let watch = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
+        defer {
+            player.stop()
+            app.instancesManager.remove(instance)
+        }
+
+        func activeBilingual(at t: Double) throws -> Bool {
+            guard let file = player.bilingualPlayback.prepared?.url,
+                  player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) else { return false }
+            let text = try String(contentsOf: file, encoding: .utf8)
+            func seconds(_ part: Substring) -> Double { part.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) } }
+            let active = text.split(separator: "\n").filter { line in
+                guard line.hasPrefix("Dialogue: 1,") else { return false }
+                let fields = line.split(separator: ",", maxSplits: 3)
+                return fields.count == 4 && seconds(fields[1]) <= t && t < seconds(fields[2])
+            }
+            return active.contains { $0.contains(#"\c&H00FFFF&"#) } && active.contains {
+                $0.contains(#"\c&HFFFFFF&"#) && $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+            }
+        }
+        func waitForPosition(_ target: Double) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(75))
+            while ContinuousClock.now < deadline {
+                if player.state.currentTime >= target, player.state.currentTime < target + 20,
+                   player.state.playbackState == .playing { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw URLError(.timedOut)
+        }
+        func waitForPair(seconds: Int) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+            while ContinuousClock.now < deadline {
+                if try activeBilingual(at: player.state.currentTime) { return }
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            throw URLError(.timedOut)
+        }
+        app.navigationCoordinator.openYouTubeRecommendation(watch, in: app, startTime: 0)
+        try await waitForPosition(1)
+        await player.seek(to: 1794)
+        try await waitForPosition(1794)
+        try await waitForPair(seconds: 5)
+        let saved = player.state.currentTime
+        player.stop()
+        app.navigationCoordinator.openYouTubeRecommendation(watch, in: app)
+        try await waitForPosition(floor(saved))
+        try await waitForPair(seconds: 2)
+        try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-seek-reopen-verified"))
     }
     #endif
 

@@ -9,7 +9,7 @@ import Foundation
 import CoreText
 
 enum BilingualSubtitleDocument {
-    struct Cue: Sendable { let start: Int; let end: Int; let text: String }
+    struct Cue: Codable, Equatable, Sendable { let start: Int; let end: Int; let text: String }
 
     static func cues(_ input: String, wordTiming: Bool = false) -> [Cue] {
         func timestamp(_ text: Substring) -> Int? {

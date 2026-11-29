@@ -119,3 +119,26 @@ test("a declined translation on entry restores the source track", async () => {
     assert.equal(selections[0].languageCode, "en");
     assert.equal(selections[0].translationLanguage, undefined);
 });
+
+test("automatic recommendations require an authenticated YouTube Home and visible, distinct cards", () => {
+    const loc = new URL("https://www.youtube.com/");
+    const anchor = (href, innerText, promoted = false) => ({
+        href, innerText, getAttribute: () => null, getClientRects: () => [1], closest: () => promoted
+    });
+    let loggedIn;
+    const context = { URL, location: loc, window: { ytcfg: { get: () => loggedIn } },
+        document: { querySelectorAll: () => [
+            anchor("/watch?v=a_B-c9d8e7F", "Signed-in card"),
+            anchor("/watch?v=a_B-c9d8e7F", "Duplicate"),
+            anchor("/watch?v=ad000000000", "Sponsored", true),
+            anchor("https://example.org/watch?v=a_B-c9d8e7F", "Foreign host")
+        ] } };
+    const read = () => vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), context);
+    assert.equal(read(), undefined);
+    loggedIn = false;
+    assert.equal(read(), "signed-out");
+    loggedIn = true;
+    assert.deepEqual(JSON.parse(read()), [{id: "a_B-c9d8e7F", title: "Signed-in card"}]);
+    loc.pathname = "/watch";
+    assert.equal(read(), undefined);
+});

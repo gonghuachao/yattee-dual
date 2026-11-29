@@ -63,35 +63,10 @@ struct PersonalYouTubeHome: UIViewControllerRepresentable {
 
 struct PersonalYouTubeHomeModifier: ViewModifier {
     @Environment(\.appEnvironment) private var environment
-    @Environment(\.scenePhase) private var phase
-    @AppStorage(SettingsKey.onboardingCompleted.rawValue) private var onboardingCompleted = false
-    @AppStorage("openPersonalYouTubeHomeOnLaunch") private var opensOnLaunch = true
-
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad, let environment {
             @Bindable var navigation = environment.navigationCoordinator
-            let settings = environment.settingsManager
-            let ready = phase == .active && onboardingCompleted && navigation.router.startupSection != nil
             content
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            navigation.personalHomePresented = true
-                        } label: {
-                            Label(String(localized: "home.youtube.title"), systemImage: "play.rectangle")
-                        }
-                        .accessibilityIdentifier("home.youtube")
-                    }
-                }
-                .onChange(of: ready, initial: true) { _, ready in
-                    guard ready, !navigation.didConsiderPersonalHome else { return }
-                    navigation.didConsiderPersonalHome = true
-                    if opensOnLaunch, navigation.youtubeRecommendations.rows.isEmpty, !settings.incognitoModeEnabled, navigation.router.startupSection == .home,
-                       navigation.router.selection == .home, navigation.router.stack(for: .home).isEmpty,
-                       !navigation.isPlayerExpanded, navigation.dismissPresentationsGeneration == 0 {
-                        navigation.personalHomePresented = true
-                    }
-                }
                 .alert(String(localized: "home.youtube.emptyImport"), isPresented: $navigation.personalHomeImportEmpty) {
                     Button(String(localized: "common.ok")) {}
                 }

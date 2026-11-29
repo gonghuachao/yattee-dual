@@ -29,17 +29,20 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable {
 @Observable @MainActor
 final class YouTubeRecommendationStore {
     private static let key = "personalYouTubeHomeRecommendations"
+    private(set) var revision = 0
     private(set) var rows = YouTubeRecommendation.decode(UserDefaults.standard.data(forKey: key) ?? Data())
 
     func replace(with data: Data) -> Bool {
         let imported = YouTubeRecommendation.decode(data)
         guard !imported.isEmpty, let encoded = try? JSONEncoder().encode(imported) else { return false }
+        revision += 1
         rows = imported
         UserDefaults.standard.set(encoded, forKey: Self.key)
         return true
     }
 
     func clear() {
+        revision += 1
         rows = []
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
@@ -47,43 +50,117 @@ final class YouTubeRecommendationStore {
 
 struct YouTubeRecommendationShelf: View {
     @Environment(\.appEnvironment) private var environment
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("openPersonalYouTubeHomeOnLaunch") private var refreshOnOpen = true
+    @State private var accountPage = false
+    @State private var refreshID = 0
+    @State private var lastAttempt: Date?
+    @State private var refreshing = false
+    @State private var refreshFailed = false
 
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad, let environment, !environment.settingsManager.incognitoModeEnabled {
             let navigation = environment.navigationCoordinator
-            if !navigation.youtubeRecommendations.rows.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("home.youtube.recommendations").font(.headline)
-                        Spacer()
-                        Button { navigation.personalHomePresented = true } label: {
-                            Label(String(localized: "home.youtube.refresh"), systemImage: "arrow.clockwise")
-                        }
+            let rows = navigation.youtubeRecommendations.rows
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("home.youtube.recommendations").font(.headline)
+                    Spacer()
+                    if refreshing { ProgressView().controlSize(.small) }
+                    if !rows.isEmpty {
                         Menu {
-                            Button(String(localized: "home.youtube.clear"), role: .destructive) { navigation.youtubeRecommendations.clear() }
-                        } label: { Image(systemName: "ellipsis.circle") }
-                    }
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 12) {
-                            ForEach(navigation.youtubeRecommendations.rows) { row in
-                                Button {
-                                    if let url = URL(string: "https://www.youtube.com/watch?v=" + row.id) {
-                                        navigation.openYouTubeRecommendation(url, in: environment)
-                                    }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        AsyncImage(url: URL(string: "https://i.ytimg.com/vi/" + row.id + "/mqdefault.jpg")) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: { Rectangle().fill(.quaternary) }
-                                        .frame(width: 200, height: 112).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-                                        Text(verbatim: row.title).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-                                    }.frame(width: 200, alignment: .leading)
-                                }.buttonStyle(.plain)
+                            Button(String(localized: "home.youtube.refresh")) { refreshID += 1 }
+                            Button(String(localized: "home.youtube.connect")) { accountPage = true }
+                            Button(String(localized: "home.youtube.import")) { navigation.personalHomePresented = true }
+                            Button(String(localized: "home.youtube.clear"), role: .destructive) {
+                                lastAttempt = .now
+                                navigation.youtubeRecommendations.clear()
                             }
+                        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+                        .accessibilityLabel(Text("home.youtube.recommendations"))
+                    }
+                }
+                if rows.isEmpty {
+                    Button(String(localized: "home.youtube.connect")) { accountPage = true }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
+                        ForEach(rows) { row in
+                            Button {
+                                guard let url = URL(string: "https://www.youtube.com/watch?v=" + row.id) else { return }
+                                navigation.openYouTubeRecommendation(url, in: environment)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Color.clear.aspectRatio(16.0 / 9, contentMode: .fit)
+                                        .overlay {
+                                            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/" + row.id + "/mqdefault.jpg")) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: { Rectangle().fill(.quaternary) }
+                                        }.clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Text(verbatim: row.title).font(.subheadline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: row.title))
                         }
                     }
-                }.padding(.horizontal)
+                }
+                if refreshFailed { Text("home.youtube.refreshFailed").font(.footnote).foregroundStyle(.secondary) }
             }
+            .padding(.horizontal).padding(.bottom)
+            .task(id: RefreshRequest(number: refreshID, active: phase == .active && !accountPage && !navigation.personalHomePresented && !navigation.isPlayerExpanded && navigation.router.selection == .home, automatic: refreshOnOpen)) {
+                guard phase == .active, !accountPage, !navigation.personalHomePresented, !navigation.isPlayerExpanded, navigation.router.selection == .home else { return }
+                let manual = refreshID != 0 && refreshID != lastManualRequest
+                guard manual || (refreshOnOpen && (lastAttempt?.timeIntervalSinceNow ?? -.infinity) < -600) else { return }
+                lastManualRequest = refreshID
+                lastAttempt = .now
+                refreshing = true
+                defer { refreshing = false }
+                let revision = navigation.youtubeRecommendations.revision
+                let data = await YouTubeHomeFeed().fetch(interactive: false)
+                guard !Task.isCancelled, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
+                refreshFailed = manual && data == nil
+                if let data { _ = navigation.youtubeRecommendations.replace(with: data) }
+            }
+            .sheet(isPresented: $accountPage, onDismiss: {
+                if importAfterDismiss {
+                    importAfterDismiss = false
+                    navigation.personalHomePresented = true
+                }
+            }) {
+                YouTubeFeedConnection { data in
+                    if !environment.settingsManager.incognitoModeEnabled {
+                        _ = navigation.youtubeRecommendations.replace(with: data)
+                        refreshFailed = false
+                    }
+                    accountPage = false
+                } useSafari: {
+                    importAfterDismiss = true
+                    accountPage = false
+                }
+            }
+        }
+    }
+    @State private var lastManualRequest = 0
+    @State private var importAfterDismiss = false
+    private struct RefreshRequest: Equatable { let number: Int; let active: Bool; let automatic: Bool }
+}
+
+private struct YouTubeFeedConnection: View {
+    @State private var feed = YouTubeHomeFeed()
+    @Environment(\.dismiss) private var dismiss
+    let connected: (Data) -> Void
+    let useSafari: () -> Void
+    var body: some View {
+        NavigationStack {
+            YouTubeHomeAccountPage(feed: feed)
+                .navigationTitle("YouTube")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(String(localized: "common.done")) { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) { Button(String(localized: "home.youtube.import")) { useSafari() } }
+                }
+        }.task {
+            if let data = await feed.fetch(interactive: true), !Task.isCancelled { connected(data) }
         }
     }
 }

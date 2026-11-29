@@ -10,10 +10,14 @@ import Foundation
 @MainActor
 final class MPVSubtitleSelection {
     private var captionRequests: [String: UInt64] = [:]
+    private var generatedFiles = Set<String>()
+    private var removing = Set<Int>()
     private var nextCaptionRequest: UInt64 = 1
 
     func reset() {
         captionRequests.removeAll()
+        generatedFiles.removeAll()
+        removing.removeAll()
     }
 
     func failedRequest(_ id: UInt64) -> URL? {
@@ -31,6 +35,8 @@ final class MPVSubtitleSelection {
                 captionRequests.removeValue(forKey: filename)
                 return track.trackID
             }
+            if caption.url.isFileURL, caption.url.deletingLastPathComponent().standardizedFileURL.path == FileManager.default.temporaryDirectory.standardizedFileURL.path,
+               caption.url.lastPathComponent.hasPrefix("yt-dual-") { generatedFiles.insert(filename) }
             if captionRequests[filename] == nil {
                 let request = nextCaptionRequest
                 nextCaptionRequest += 1
@@ -40,14 +46,32 @@ final class MPVSubtitleSelection {
             return nil
         }
 
-        let bottom = embeddedPrimary ?? trackID(for: primary)
+        var bottom = embeddedPrimary ?? trackID(for: primary)
         let top = trackID(for: secondary)
         let selected = tracks.filter { $0.type == .sub && $0.isSelected }
         let currentBottom = selected.first { $0.selectionIndex != 1 }?.trackID
         let currentTop = selected.first { $0.selectionIndex == 1 }?.trackID
+        // Keep the current timed overlay until its asynchronous replacement appears.
+        if bottom == nil, let primary, generatedFiles.contains(primary.url.path),
+           let previous = selected.first(where: { $0.selectionIndex != 1 }),
+           let filename = previous.externalFilename {
+            let path = filename.hasPrefix("file:") ? URL(string: filename)?.path ?? filename : filename
+            if generatedFiles.contains(path) { bottom = previous.trackID }
+        }
         // Release occupied slots before moving a track between them.
         if currentTop != top { mpvClient.disableSecondarySubtitles() }
         if currentBottom != bottom { mpvClient.setSubtitleTrack(bottom) }
         if let top, currentTop != top { mpvClient.setSecondarySubtitleTrack(top) }
+
+        let wanted = Set([primary, secondary].compactMap { $0?.url.path })
+        removing.formIntersection(tracks.map(\.trackID))
+        for track in tracks where track.type == .sub && track.trackID != bottom && track.trackID != top {
+            guard let name = track.externalFilename else { continue }
+            let file = name.hasPrefix("file:") ? URL(string: name)?.path ?? name : name
+            if generatedFiles.contains(file), !wanted.contains(file), removing.insert(track.trackID).inserted {
+                mpvClient.commandAsync(["sub-remove", String(track.trackID)])
+                generatedFiles.remove(file)
+            }
+        }
     }
 }

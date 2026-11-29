@@ -485,7 +485,8 @@ final class PlayerService {
             // This prevents the thumbnail from hiding before the resume position is reached
             let seekTime: TimeInterval
             // Use state.duration as fallback for quality switching when video.duration might be 0
-            let effectiveDuration = video.duration > 0 ? video.duration : state.duration
+            let resolvedDuration = state.currentVideo?.duration ?? 0
+            let effectiveDuration = resolvedDuration > 0 ? resolvedDuration : (video.duration > 0 ? video.duration : state.duration)
             let completionThreshold = effectiveDuration * 0.9
             let savedProgress = dataManager.watchProgress(for: video.id.videoID)
             LoggingService.shared.logPlayer("Replay check: savedProgress=\(savedProgress ?? -1), startTime=\(startTime ?? -1), duration=\(video.duration), threshold=\(completionThreshold)")
@@ -555,6 +556,7 @@ final class PlayerService {
             if usesDualSubtitles { applySubtitlePreferences() }
 
             if seekTime > 0 {
+                bilingualPlayback.follow(seekTime)
                 await backend.seek(to: seekTime, showLoading: false)
             }
 
@@ -823,6 +825,7 @@ final class PlayerService {
     ///   - showLoading: If true, show loading state during seek (e.g., for early SponsorBlock skips)
     func seek(to time: TimeInterval, showLoading: Bool = false) async {
         state.isSeeking = true
+        bilingualPlayback.follow(time)
         await currentBackend?.seek(to: time, showLoading: showLoading)
         state.isSeeking = false
         state.currentTime = time
@@ -832,6 +835,7 @@ final class PlayerService {
     func seekForward(by seconds: TimeInterval = 10) {
         state.isSeeking = true
         let newTime = state.currentTime + seconds
+        bilingualPlayback.follow(newTime)
         Task {
             await currentBackend?.seek(to: newTime, showLoading: false)
             state.isSeeking = false
@@ -842,6 +846,7 @@ final class PlayerService {
     func seekBackward(by seconds: TimeInterval = 10) {
         state.isSeeking = true
         let newTime = max(state.currentTime - seconds, 0)
+        bilingualPlayback.follow(newTime)
         Task {
             await currentBackend?.seek(to: newTime, showLoading: false)
             state.isSeeking = false
@@ -1564,7 +1569,7 @@ final class PlayerService {
            currentCaption != nil || secondaryCaption.isTranslation {
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source)
         } else { request = nil }
-        bilingualPlayback.update(request, onFailure: { [weak self] message in
+        bilingualPlayback.update(request, position: state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false, onFailure: { [weak self] message in
             self?.toastManager?.showInfo(message)
         }) { [weak self] in self?.applyCurrentSubtitlePair() }
         if let styled = bilingualPlayback.prepared, currentCaption != nil {
@@ -3167,6 +3172,7 @@ extension PlayerService: PlayerBackendDelegate {
         guard loadingVideoID == nil else { return }
 
         state.currentTime = time
+        if !state.isSeeking { bilingualPlayback.follow(time) }
         delegate?.playerService(self, didUpdateTime: time)
         checkSponsorBlockSegments(at: time)
 

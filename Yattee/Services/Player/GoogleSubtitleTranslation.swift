@@ -41,33 +41,4 @@ enum GoogleSubtitleTranslation {
         guard translations.count == cues.count, translations.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw Failure.invalidResponse }
         return zip(cues, translations).map { Cue(start: $0.0.start, end: $0.0.end, text: $0.1) }
     }
-
-    static func document(original: String, bilingual: Bool, session: URLSession,
-                         onOpening: @Sendable (String) async throws -> Void) async throws -> String {
-        let phrases = phrases(original)
-        guard !phrases.isEmpty else { throw Failure.invalidResponse }
-        var translated: [Cue] = []
-        func render() throws -> String {
-            if bilingual { return try BilingualSubtitleDocument.render(primary: phrases, secondary: translated) }
-            let segments = translated.map { TranscriptSegment(text: $0.text, start: Double($0.start) / 100,
-                duration: Double($0.end - $0.start) / 100, language: "zh-Hans") }
-            return YouTubeTimedTranscript(segments: segments).vtt()
-        }
-        while translated.count < phrases.count {
-            let start = translated.count
-            let maxCues = start == 0 ? 6 : 32
-            var end = start
-            var length = 0
-            while end < phrases.count, end - start < maxCues {
-                let nextSize = phrases[end].text.utf8.count
-                if end > start && length + nextSize > 4500 { break }
-                length += nextSize
-                end += 1
-            }
-            translated += try await translate(phrases[start..<end], session: session)
-            try Task.checkCancellation()
-            if start == 0 && end < phrases.count { try await onOpening(render()) }
-        }
-        return try render()
-    }
 }

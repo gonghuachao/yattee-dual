@@ -44,13 +44,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open YouTube Home on launch"
+            "value" : "Refresh YouTube recommendations on launch"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "启动时打开 YouTube 首页"
+            "value" : "启动时刷新 YouTube 推荐"
           }
         }
       }
@@ -183,6 +183,54 @@
         }
       }
     },
+      "home.youtube.connect": {
+        "localizations": {
+          "en": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "Connect YouTube Home"
+            }
+          },
+          "zh-Hans": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "连接 YouTube 首页"
+            }
+          }
+        }
+      },
+      "home.youtube.import": {
+        "localizations": {
+          "en": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "Import from Safari"
+            }
+          },
+          "zh-Hans": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "从 Safari 导入"
+            }
+          }
+        }
+      },
+      "home.youtube.refreshFailed": {
+        "localizations": {
+          "en": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "Couldn’t refresh. Connect YouTube Home or import from Safari in the menu."
+            }
+          },
+          "zh-Hans": {
+            "stringUnit": {
+              "state": "translated",
+              "value": "刷新失败。可在菜单中连接 YouTube 首页，或从 Safari 导入。"
+            }
+          }
+        }
+      },
     "home.youtube.refresh" : {
       "localizations" : {
         "en" : {
