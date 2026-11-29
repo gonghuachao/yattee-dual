@@ -112,7 +112,7 @@ jobs:
           assert js.count(origin) == 2
           p.write_text(js.replace(origin, 'new URL(document.location.href === "http://127.0.0.1:18764/" ? "https://www.youtube.com/" : document.location.href)'))
           PY
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe tesseract
       - name: Reuse the simulator build when only the UI driver changed
         id: safari-build
         uses: actions/cache/restore@v4

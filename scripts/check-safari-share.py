@@ -1,5 +1,7 @@
 """Drive Mobile Safari, the bundled share extension and the Yattee playlist editor."""
+import csv
 import functools
+import io
 import http.server
 import json
 import os
@@ -42,16 +44,29 @@ def tap(node):
 def visible_text(nodes):
     screenshot = evidence/"current.png"
     take_screenshot(screenshot)
-    rows = json.loads(subprocess.check_output([str(evidence/"read-labels"), str(screenshot)]))
+    tsv = subprocess.check_output(["tesseract",str(screenshot),"stdout","-l","eng","--psm","11","tsv"],
+                                  text=True, stderr=subprocess.DEVNULL)
+    lines = {}
+    for row in csv.DictReader(io.StringIO(tsv),delimiter="\t",quoting=csv.QUOTE_NONE):
+        if row["level"] != "5" or not row["text"].strip(): continue
+        key = (row["block_num"], row["par_num"], row["line_num"])
+        lines.setdefault(key,[]).append(row)
+    px, py = struct.unpack(">II", screenshot.read_bytes()[16:24])
     frame = next((n["frame"] for n in nodes if n.get("type")=="Application"), None)
     if frame:
         w, h = frame["width"], frame["height"]
     else:
         # The selected iPad mini has a 2x display.
-        px, py = struct.unpack(">II", screenshot.read_bytes()[16:24])
         w, h = px/2, py/2
-    return [{"AXLabel": r["label"], "frame": {"x": r["x"]*w, "y": r["y"]*h,
-             "width": r["w"]*w, "height": r["h"]*h}} for r in rows]
+    results=[]
+    for words in lines.values():
+        left=min(int(r["left"]) for r in words)
+        top=min(int(r["top"]) for r in words)
+        right=max(int(r["left"])+int(r["width"]) for r in words)
+        bottom=max(int(r["top"])+int(r["height"]) for r in words)
+        results.append({"AXLabel":" ".join(r["text"] for r in words), "frame":{
+            "x":left*w/px,"y":top*h/py,"width":(right-left)*w/px,"height":(bottom-top)*h/py}})
+    return results
 
 def wait_for(options, *, click=False, timeout=35):
     stop = time.monotonic() + timeout
@@ -118,7 +133,6 @@ def verify_storage():
     raise RuntimeError("Playlist not persisted in selected order")
 
 def run():
-    subprocess.run(["xcrun","swiftc","scripts/simulator-labels.swift","-o",str(evidence/"read-labels")],check=True)
     root=evidence/"fixture"
     root.mkdir(exist_ok=True)
     (root/"index.html").write_text("""<meta name="viewport" content="width=device-width"><title>Recommendation test</title>
@@ -129,14 +143,14 @@ def run():
         threading.Thread(target=server.serve_forever,daemon=True).start()
         subprocess.run(["xcrun","simctl","openurl",sim,"http://127.0.0.1:18764/"],check=True)
         for _ in range(4):
-            item=wait_for(["First coffee card","Continue","Not Now","Use Safari","Start Browsing"])
-            if item=="First coffee card": break
+            item=wait_for(["Share","First coffee card","Continue","Not Now","Use Safari","Start Browsing"])
+            if item in ("Share","First coffee card"): break
             wait_for([item],click=True)
         capture("01-safari")
         open_picker()
         wait_for(["Import this page to Home"],click=True)
         for _ in range(5):
-            action=wait_for(["Use these Safari recommendations for your Home?","Continue in Yattee Dual","Open","Select videos"])
+            action=wait_for(["Import from Safari","Use these Safari recommendations for your Home?","Continue in Yattee Dual","Open","Select videos"])
             if action=="Select videos": break
             if action=="Use these Safari recommendations for your Home?":
                 wait_for(["Import from Safari"],click=True)
