@@ -46,6 +46,34 @@ struct YouTubeBilingualTests {
         #expect(!YouTubeTranslatedCaptions.verified(ignored, target: "zh-Hans"))
     }
 
+    @Test func prefersPublishedChineseThenGoogleForEnglishVideos() {
+        let google = Caption.googleTranslation(target: "zh-Hans")
+        let youtube = Caption.youtubeTranslation(target: "zh-Hans")
+        let native = Caption(label: "Chinese (auto-generated)", languageCode: "zh-Hans", url: URL(string: "https://example.org/zh")!)
+        #expect(DualSubtitlePreferences.match("zh-Hans", in: [google, youtube]) == google)
+        #expect(DualSubtitlePreferences.match("zh-Hans", in: [google, native, youtube]) == native)
+    }
+
+    @Test func rollingCaptionsTranslateFreshWordsOnceWithOriginalTimes() {
+        let rolling = """
+        WEBVTT
+
+        00:00:01.520 --> 00:00:03.000
+        Hello<00:00:02.000><c> there.</c>
+
+        00:00:03.000 --> 00:00:03.010
+        Hello there.
+
+        00:00:03.010 --> 00:00:04.000
+        Hello there.
+        Cold<00:00:03.500><c> brew.</c>
+        """
+        let cues = GoogleSubtitleTranslation.phrases(rolling)
+        #expect(cues.map(\.text) == ["Hello there.", "Cold brew."])
+        #expect(cues.map(\.start) == [152, 301])
+        #expect(cues.map(\.end) == [301, 400])
+    }
+
     @MainActor @Test func nativeFrameHasYellowOverWhiteAtBottom() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ass")
         let content = try BilingualSubtitleDocument.render(primary: english, secondary: chinese)
