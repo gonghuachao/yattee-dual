@@ -450,14 +450,21 @@ private func coldBrewSource() async -> URL {
                     player.state.setCurrentVideo(card.video, stream: .init(url: URL(string: "https://offline.invalid/video")!, format: "mp4"))
                     player.state.setPlaybackState(.buffering)
                     app.navigationCoordinator.isPlayerExpanded = false
+                    ExpandedPlayerWindowManager.shared.hide(animated: false)
                     app.navigationCoordinator.router.popToRoot(.home)
                     app.navigationCoordinator.router.select(.home)
                     app.navigationCoordinator.navigate(to: .downloads)
                     let tapRequest = URL.documentsDirectory.appendingPathComponent("tap-completed-download")
                     try Data(download.id.uuidString.utf8).write(to: tapRequest, options: .atomic)
+                    let opened = URL.documentsDirectory.appendingPathComponent("offline-source-opened")
+                    var openedLocal = false
                     var sought = false
                     let playback = Date().addingTimeInterval(75)
                     while Date() < playback {
+                        if !openedLocal, player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL {
+                            try Data("opened".utf8).write(to: opened, options: .atomic)
+                            openedLocal = true
+                        }
                         if !sought, player.state.playbackState == .playing,
                            player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
                            player.state.currentTime > 0.2 {
