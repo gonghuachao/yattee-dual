@@ -72,24 +72,43 @@ struct LaterAndOfflineActions: View {
     }
 }
 
+struct SafariPlaylistDraft: Identifiable {
+    let id = UUID()
+    let rows: [YouTubeRecommendation]
+}
+
 struct RecommendationPlaylistEditor: View {
     let app: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State var videos: [Video]
+    var returnToFeed = false
     @State private var title = ""
+    @State private var destination: UUID?
+    @State private var playlists: [LocalPlaylist] = []
     var body: some View {
         NavigationStack {
             List {
-                TextField(String(localized: "library.playlistName"), text: $title)
+                Picker("library.playlistDestination", selection: $destination) {
+                    Text("library.newPlaylist").tag(nil as UUID?)
+                    ForEach(playlists, id: \.id) { playlist in
+                        Text(verbatim: playlist.title).tag(Optional(playlist.id))
+                    }
+                }
+                if destination == nil {
+                    TextField(String(localized: "library.playlistName"), text: $title)
+                }
                 Section {
                     ForEach(videos) { video in Text(verbatim: video.title) }
                         .onMove { videos.move(fromOffsets: $0, toOffset: $1) }
                         .onDelete { videos.remove(atOffsets: $0) }
                 }
-                Button(String(localized: "library.savePlay")) { save(play: true) }
-                    .disabled(videos.isEmpty || !app.queueManager.isQueueEnabled)
+                if !returnToFeed {
+                    Button(String(localized: "library.savePlay")) { save(play: true) }
+                        .disabled(videos.isEmpty || !app.queueManager.isQueueEnabled)
+                }
             }
             .environment(\.editMode, .constant(.active))
+            .onAppear { playlists = app.dataManager.playlists() }
             .navigationTitle(Text("library.create"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "common.cancel")) { dismiss() } }
@@ -101,13 +120,25 @@ struct RecommendationPlaylistEditor: View {
     private func save(play: Bool) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let data = app.dataManager
-        let playlist = data.createPlaylist(title: data.uniquePlaylistTitle(name.isEmpty ? String(localized: "library.newPlaylist") : name))
+        let playlist: LocalPlaylist
+        if let destination {
+            guard let existing = data.playlist(forID: destination) else {
+                playlists = data.playlists()
+                self.destination = nil
+                return
+            }
+            playlist = existing
+        } else {
+            playlist = data.createPlaylist(title: data.uniquePlaylistTitle(name.isEmpty ? String(localized: "library.newPlaylist") : name))
+        }
         for video in videos { data.addToPlaylist(video, playlist: playlist) }
         dismiss()
         if play {
             app.playerService.state.queueMode = .normal
             app.settingsManager.queueAutoPlayNext = true
             app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: playlist.title)
+        } else if returnToFeed {
+            app.toastManager.showSuccess(playlist.title)
         } else { app.navigationCoordinator.router.push(.playlist(.local(playlist.id, title: playlist.title))) }
     }
 }

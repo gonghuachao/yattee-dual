@@ -80,6 +80,9 @@ struct PersonalYouTubeHomeModifier: ViewModifier {
                     PersonalYouTubeHome(close: { navigation.personalHomePresented = false },
                                         play: { _ = navigation.playFromPersonalHome($0) })
                         .ignoresSafeArea()
+                        .sheet(item: $navigation.safariPlaylistDraft) { draft in
+                            RecommendationPlaylistEditor(app: environment, videos: draft.rows.map(\.video), returnToFeed: true)
+                        }
                 }
         } else {
             content

@@ -79,6 +79,21 @@ struct Stream: Identifiable, Codable, Hashable, Sendable {
     /// Frame rate (fps) if known.
     let fps: Int?
 
+    /// Choose a smaller video-only encode for the same offline rendition.
+    /// Muxed variants can carry different audio, so keep the selected muxed file.
+    func smallerOfflineVariant(in candidates: [Stream], hardwareDecoded: (String?) -> Bool) -> Stream {
+        guard isVideoOnly, let fileSize, fileSize > 0, resolution != nil, fps != nil else { return self }
+        var best = self
+        var smallest = fileSize
+        for candidate in candidates where candidate.isVideoOnly && candidate.resolution == resolution && candidate.fps == fps {
+            if let bytes = candidate.fileSize, bytes > 0, bytes < smallest, hardwareDecoded(candidate.videoCodec) {
+                best = candidate
+                smallest = bytes
+            }
+        }
+        return best
+    }
+
     // MARK: - Initialization
 
     init(

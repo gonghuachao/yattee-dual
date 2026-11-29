@@ -319,7 +319,8 @@ final class DownloadManager: NSObject {
         // Filter and select video stream
         let videoStream = selectBestVideoStream(
             from: streams,
-            maxQuality: preferredQuality
+            maxQuality: preferredQuality,
+            preferSmallerFile: bilingualOffline
         )
 
         guard let videoStream else {
@@ -600,7 +601,8 @@ final class DownloadManager: NSObject {
     /// Respects device hardware capabilities when selecting codecs.
     private func selectBestVideoStream(
         from streams: [Stream],
-        maxQuality: DownloadQuality
+        maxQuality: DownloadQuality,
+        preferSmallerFile: Bool
     ) -> Stream? {
         let maxRes = maxQuality.maxResolution
 
@@ -623,18 +625,16 @@ final class DownloadManager: NSObject {
                        HardwareCapabilities.shared.codecPriority(for: s2.videoCodec)
             }
 
-        // If maxRes is nil (best quality), return the highest quality stream
-        guard let maxRes else {
-            return videoStreams.first
+        let selected: Stream?
+        if let maxRes {
+            selected = videoStreams.first { ($0.resolution ?? .p360) <= maxRes } ?? videoStreams.last
+        } else {
+            selected = videoStreams.first
         }
-
-        // Find the best stream that doesn't exceed maxRes
-        if let stream = videoStreams.first(where: { ($0.resolution ?? .p360) <= maxRes }) {
-            return stream
+        guard preferSmallerFile, let selected else { return selected }
+        return selected.smallerOfflineVariant(in: videoStreams) { codec in
+            HardwareCapabilities.shared.codecPriority(for: codec) >= 2
         }
-
-        // Fallback: return the lowest quality stream if all exceed maxRes
-        return videoStreams.last
     }
 
     /// Selects the best audio stream for the preferred language.

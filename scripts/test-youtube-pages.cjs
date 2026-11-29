@@ -142,3 +142,22 @@ test("automatic recommendations require an authenticated YouTube Home and visibl
     loc.pathname = "/watch";
     assert.equal(read(), undefined);
 });
+
+test("Safari playlist selection keeps scrolled-into-view cards in the shared snapshot", () => {
+    const links = Array.from({ length: 190 }, (_, i) => ({
+        href: "/watch?v=" + String(i).padStart(11, "0"),
+        innerText: "Video " + i,
+        getClientRects: () => [{}],
+        getBoundingClientRect: () => ({ top: (i-180)*100, bottom: (i-180)*100+80 }),
+        closest: () => null, getAttribute: () => null
+    }));
+    const context = { URL, document: { location: { href: "https://m.youtube.com/" },
+        documentElement: { clientHeight: 700 }, querySelectorAll: () => links } };
+    vm.runInNewContext(source("YatteeShareExtension/YouTubePage.js"), context);
+    let snapshot;
+    context.ExtensionPreprocessingJS.run({ completionFunction: page => { snapshot = page.rows; } });
+    links.splice(0);
+    assert.equal(snapshot.length, 160);
+    assert.equal(snapshot[0].title, "Video 180");
+    assert.equal(snapshot[6].title, "Video 186");
+});

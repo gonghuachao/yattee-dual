@@ -35,6 +35,7 @@ final class NavigationCoordinator {
         environment.playerService.openVideo(video, startTime: startTime, forceStartTime: startTime != nil)
     }
 
+    var safariPlaylistDraft: SafariPlaylistDraft?
     var personalHomePresented = false
     var personalHomePlayback: LinkAction?
 

@@ -6,10 +6,11 @@ var ExtensionPreprocessingJS = {
         const official = ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(page.hostname);
         if (!official) { request.completionFunction({}); return; }
         if (page.pathname === "/") {
-            const rows = [];
+            const visible = [];
+            const others = [];
             const seen = new Set();
             for (const link of document.querySelectorAll("a[href]")) {
-                if (!link.getClientRects().length || link.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer")) continue;
+                if (!link.getClientRects().length || link.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytm-promoted-video-renderer")) continue;
                 const url = new URL(link.href, page);
                 if (!["www.youtube.com", "youtube.com", "m.youtube.com"].includes(url.hostname)) continue;
                 const id = url.pathname === "/watch" ? url.searchParams.get("v") : /^\/(?:shorts|live)\/([\w-]{11})\/?$/.exec(url.pathname)?.[1];
@@ -17,10 +18,12 @@ var ExtensionPreprocessingJS = {
                 const title = (link.getAttribute("title") || link.innerText || link.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
                 if (!title || /^[\d: ]+$/.test(title)) continue;
                 seen.add(id);
-                rows.push({ id, title: Array.from(title).slice(0, 140).join("") });
-                if (rows.length === 28) break;
+                const rect = link.getBoundingClientRect?.();
+                const inView = rect && rect.bottom > 0 && rect.top < document.documentElement.clientHeight;
+                const group = inView ? visible : others;
+                if (group.length < 160) group.push({ id, title: Array.from(title).slice(0, 140).join("") });
             }
-            result.rows = rows;
+            result.rows = visible.concat(others).slice(0, 160);
         } else if (official && (page.pathname === "/watch" || /^\/(?:live|shorts|clip)\//.test(page.pathname))) {
             // Safari's share item can lag behind a navigation inside YouTube's web app.
             result.url = page.href;

@@ -5,6 +5,7 @@
 //  Handles shared URLs and opens them in Yattee.
 //
 
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -35,18 +36,16 @@ class ShareViewController: UIViewController {
             provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { [weak self] item, _ in
                 let page = (item as? [String: Any])?[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any]
                 let sharedURL = (page?["url"] as? String).flatMap(URL.init(string:))
-                var homeURL: URL?
-                if let rows = page?["rows"] as? [[String: String]], rows.count <= 28,
-                   let data = try? JSONSerialization.data(withJSONObject: rows), data.count <= 64000 {
-                    var components = URLComponents()
-                    components.scheme = "yattee-dual"
-                    components.host = "recommended-home"
-                    components.queryItems = [.init(name: "rows", value: String(decoding: data, as: UTF8.self))]
-                    homeURL = components.url
+                let rows = (page?["rows"] as? [[String: String]])?.prefix(160).compactMap { row -> SharedRecommendation? in
+                    guard let id = row["id"], id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+                          let title = row["title"], !title.isEmpty else { return nil }
+                    return SharedRecommendation(id: id, title: String(title.prefix(140)))
                 }
-                let destination = homeURL
                 DispatchQueue.main.async {
-                    if let destination { self?.deliver(destination) }
+                    if let rows {
+                        if rows.isEmpty { self?.sendRows([], host: "recommended-home") }
+                        else { self?.showRecommendations(rows) }
+                    }
                     else if let sharedURL { self?.openInYattee(url: sharedURL) }
                     else if let self { self.handleURLAttachments() }
                 }
@@ -54,6 +53,28 @@ class ShareViewController: UIViewController {
             return
         }
         handleURLAttachments()
+    }
+
+    private func sendRows(_ rows: [SharedRecommendation], host: String) {
+        guard let data = try? JSONEncoder().encode(rows.prefix(28)), data.count <= 64_000 else { return }
+        var components = URLComponents()
+        components.scheme = "yattee-dual"
+        components.host = host
+        components.queryItems = [.init(name: "rows", value: String(decoding: data, as: UTF8.self))]
+        if let target = components.url { deliver(target) }
+    }
+
+    private func showRecommendations(_ rows: [SharedRecommendation]) {
+        let picker = SafariRecommendationPicker(rows: rows, cancel: { [weak self] in self?.close() },
+            save: { [weak self] in self?.sendRows($0, host: "recommendation-playlist") },
+            importHome: { [weak self] in self?.sendRows(rows, host: "recommended-home") })
+        let host = UIHostingController(rootView: picker)
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        preferredContentSize = CGSize(width: 540, height: 620)
     }
 
     private func handleURLAttachments() {
@@ -151,5 +172,58 @@ class ShareViewController: UIViewController {
 
     private func close() {
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
+    }
+}
+
+private struct SharedRecommendation: Codable, Identifiable, Sendable {
+    let id: String
+    let title: String
+}
+
+/// Safari supplies a snapshot when Share is tapped. Selection never navigates the web page.
+private struct SafariRecommendationPicker: View {
+    let rows: [SharedRecommendation]
+    let cancel: () -> Void
+    let save: ([SharedRecommendation]) -> Void
+    let importHome: () -> Void
+    @State private var picked: [SharedRecommendation] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(rows) { row in
+                        let index = picked.firstIndex { $0.id == row.id }
+                        Button {
+                            if let index { picked.remove(at: index) } else { picked.append(row) }
+                        } label: {
+                            HStack {
+                                Text(verbatim: row.title).multilineTextAlignment(.leading)
+                                Spacer()
+                                if let index {
+                                    Text(verbatim: String(index + 1)).monospacedDigit().foregroundStyle(.tint)
+                                } else {
+                                    Image(systemName: "circle").foregroundStyle(.secondary)
+                                }
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(index == nil ? [] : .isSelected)
+                        .disabled(index == nil && picked.count >= 28)
+                    }
+                }
+                Button(String(localized: "safari.importHome")) { importHome() }
+            }
+            .navigationTitle(Text("safari.selectForPlaylist"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "safari.cancel")) { cancel() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "safari.next")) { save(picked) }.disabled(picked.isEmpty)
+                }
+            }
+        }
     }
 }

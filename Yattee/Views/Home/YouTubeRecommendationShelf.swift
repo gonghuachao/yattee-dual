@@ -140,8 +140,8 @@ struct YouTubeRecommendationShelf: View {
                 if refreshFailed { Text("home.youtube.refreshFailed").font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(.horizontal).padding(.bottom)
-            .task(id: RefreshRequest(number: refreshID, active: phase == .active && !accountPage && !navigation.personalHomePresented && !navigation.isPlayerExpanded && navigation.router.selection == .home, automatic: refreshOnOpen)) {
-                guard phase == .active, !accountPage, !navigation.personalHomePresented, !navigation.isPlayerExpanded, navigation.router.selection == .home else { return }
+            .task(id: RefreshRequest(number: refreshID, active: phase == .active && !selecting && !editingList && !accountPage && !navigation.personalHomePresented && !navigation.isPlayerExpanded && navigation.router.selection == .home, automatic: refreshOnOpen)) {
+                guard phase == .active, !selecting, !editingList, !accountPage, !navigation.personalHomePresented, !navigation.isPlayerExpanded, navigation.router.selection == .home else { return }
                 let manual = refreshID != 0 && refreshID != lastManualRequest
                 guard manual || (refreshOnOpen && (lastAttempt?.timeIntervalSinceNow ?? -.infinity) < -600) else { return }
                 lastManualRequest = refreshID
@@ -150,7 +150,7 @@ struct YouTubeRecommendationShelf: View {
                 defer { refreshing = false }
                 let revision = navigation.youtubeRecommendations.revision
                 let data = await YouTubeHomeFeed().fetch(interactive: false)
-                guard !Task.isCancelled, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
+                guard !Task.isCancelled, !selecting, !editingList, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
                 refreshFailed = manual && data == nil
                 if let data { _ = navigation.youtubeRecommendations.replace(with: data) }
             }

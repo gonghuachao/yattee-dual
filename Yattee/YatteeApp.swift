@@ -25,6 +25,7 @@ extension URL: @retroactive Identifiable {
 @main
 struct YatteeApp: App {
     #if os(iOS)
+    @State private var externalPlaylistDraft: SafariPlaylistDraft?
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -87,8 +88,26 @@ struct YatteeApp: App {
                 // Required on the view to prevent new windows on URL open
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 #endif
+                #if os(iOS)
+                .sheet(item: $externalPlaylistDraft) { draft in
+                    RecommendationPlaylistEditor(app: appEnvironment, videos: draft.rows.map(\.video), returnToFeed: true)
+                }
+                #endif
                 .onOpenURL { url in
                     #if os(iOS)
+                    if URLRouter.isAppScheme(url.scheme), url.host == "recommendation-playlist" {
+                        guard !appEnvironment.settingsManager.incognitoModeEnabled,
+                              let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "rows" })?.value else { return }
+                        let rows = YouTubeRecommendation.decode(Data(raw.utf8))
+                        guard !rows.isEmpty else { return }
+                        let draft = SafariPlaylistDraft(rows: rows)
+                        if appEnvironment.navigationCoordinator.personalHomePresented {
+                            appEnvironment.navigationCoordinator.safariPlaylistDraft = draft
+                        } else {
+                            externalPlaylistDraft = draft
+                        }
+                        return
+                    }
                     if URLRouter.isAppScheme(url.scheme), url.host == "recommended-home" {
                         let navigation = appEnvironment.navigationCoordinator
                         guard navigation.personalHomePresented, !appEnvironment.settingsManager.incognitoModeEnabled else { return }

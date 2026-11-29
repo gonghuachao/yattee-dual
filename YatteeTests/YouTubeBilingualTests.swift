@@ -89,6 +89,17 @@ struct YouTubeBilingualTests {
         #expect(Set(glyphs).count == characters.count)
     }
 
+    @Test func offlineEncodeKeepsResolutionFrameRateAndHardwareDecode() {
+        func stream(_ codec: String, _ size: Int64, fps: Int = 30, resolution: StreamResolution = .p720) -> Stream {
+            Stream(url: URL(fileURLWithPath: "/movie"), resolution: resolution, format: "mp4",
+                   videoCodec: codec, fileSize: size, fps: fps)
+        }
+        let large = stream("vp9", 50)
+        let compact = stream("h264", 26)
+        let variants = [stream("av01", 15), stream("h264", 10, fps: 24), stream("h264", 5, resolution: .p360), compact]
+        #expect(large.smallerOfflineVariant(in: variants) { $0 == "h264" } == compact)
+    }
+
     @Test func offlineBatchesKeepCueOrder() async throws {
         let cues = (0..<97).map { BilingualSubtitleDocument.Cue(start: $0 * 100, end: ($0 + 1) * 100, text: "Line " + String($0)) }
         let translated = try await OfflineBilingualCaptions.translateBatches(cues) { batch in

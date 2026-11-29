@@ -239,6 +239,8 @@ enum HomeShortcutItem: Codable, Hashable, Identifiable, Sendable {
     static var defaultOrder: [HomeShortcutItem] {
         #if os(tvOS)
         [.openURL, .remoteControl, .playlists, .bookmarks, .continueWatching, .history, .channels, .subscriptions, .mediaSources]
+        #elseif os(iOS)
+        [.downloads, .playlists, .bookmarks, .history, .continueWatching, .openURL, .remoteControl, .channels, .subscriptions, .mediaSources]
         #else
         [.openURL, .remoteControl, .playlists, .bookmarks, .continueWatching, .history, .downloads, .channels, .subscriptions, .mediaSources]
         #endif
@@ -248,6 +250,8 @@ enum HomeShortcutItem: Codable, Hashable, Identifiable, Sendable {
     static var defaultVisibility: [HomeShortcutItem: Bool] {
         #if os(tvOS)
         [.openURL: true, .remoteControl: true, .playlists: true, .bookmarks: true, .continueWatching: false, .history: true, .channels: true, .subscriptions: false, .mediaSources: false]
+        #elseif os(iOS)
+        [.downloads: true, .playlists: true, .bookmarks: true, .history: true, .openURL: false, .remoteControl: false, .continueWatching: false, .channels: false, .subscriptions: false, .mediaSources: false]
         #else
         [.openURL: true, .remoteControl: true, .playlists: false, .bookmarks: true, .continueWatching: false, .history: true, .downloads: false, .channels: false, .subscriptions: false, .mediaSources: false]
         #endif

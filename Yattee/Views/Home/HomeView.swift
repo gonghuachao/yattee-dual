@@ -459,13 +459,13 @@ struct HomeView: View {
 
     @ViewBuilder
     private var homeContent: some View {
-        #if os(iOS)
-        YouTubeRecommendationShelf()
-        #endif
         #if !os(tvOS)
         if hasVisibleShortcuts {
             shortcutsSection
         }
+        #endif
+        #if os(iOS)
+        YouTubeRecommendationShelf()
         #endif
 
         ForEach(settingsManager?.visibleSections() ?? HomeSectionItem.defaultOrder.filter { HomeSectionItem.defaultVisibility[$0] == true }) { section in
@@ -549,6 +549,17 @@ struct HomeView: View {
 
     private var shortcutsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Button { showingCustomizeHome = true } label: {
+                    Label("home.editShortcuts", systemImage: "slider.horizontal.3")
+                        .font(.subheadline)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            }
+            #endif
             if shortcutLayout == .list {
                 VideoListContent(listStyle: listStyle) {
                     shortcutsList
