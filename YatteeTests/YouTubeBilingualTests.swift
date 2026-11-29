@@ -217,6 +217,26 @@ private final class BilingualFixture: NSObject {}
 private var runLiveAcceptance: Bool {
     Bundle(for: BilingualFixture.self).url(forResource: "RunLiveAcceptance", withExtension: "txt") != nil
 }
+// Both hosted processes resolve the real lecture through the same runner-local Invidious response.
+@MainActor private func useStagedLecture(in app: AppEnvironment) -> @MainActor () -> Void {
+    let manager = app.instancesManager
+    let enabled = manager.enabledInstances
+    for source in enabled { manager.toggleEnabled(source) }
+    let staged = Instance(type: .invidious, url: URL(string: "http://127.0.0.1:18765")!)
+    manager.add(staged)
+    let sponsors = app.settingsManager.sponsorBlockEnabled
+    let dislikes = app.settingsManager.returnYouTubeDislikeEnabled
+    app.settingsManager.sponsorBlockEnabled = false
+    app.settingsManager.returnYouTubeDislikeEnabled = false
+    return {
+        app.playerService.stop()
+        manager.remove(staged)
+        for source in enabled { manager.toggleEnabled(source) }
+        app.settingsManager.sponsorBlockEnabled = sponsors
+        app.settingsManager.returnYouTubeDislikeEnabled = dislikes
+    }
+}
+
 @Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test func playerOpensFullscreenAndReordersUpNext() async throws {
         try await IPadPlayerAcceptance.checkFullscreenAndQueueDrag()
@@ -282,6 +302,14 @@ private var runLiveAcceptance: Bool {
                 let firstStart = seconds(interval[1])
                 let firstEnd = seconds(interval[2])
                 try #require(shownAt >= firstStart - 0.3 && shownAt < min(firstEnd + 0.3, firstStart + 0.5), "First cue shown at \(shownAt)s, expected \(firstStart)s")
+                player.pause(saveProgress: false)
+                let ready = URL.documentsDirectory.appendingPathComponent("cold-brew-preview-ready")
+                let taken = URL.documentsDirectory.appendingPathComponent("cold-brew-preview-taken")
+                try Data("ready".utf8).write(to: ready, options: .atomic)
+                let screenshotDeadline = ContinuousClock.now.advanced(by: .seconds(6))
+                while ContinuousClock.now < screenshotDeadline, !FileManager.default.fileExists(atPath: taken.path) {
+                    try await Task.sleep(for: .milliseconds(60))
+                }
                 let raw = try await YouTubeTranslatedCaptions.read(source.url.absoluteURL, session: .shared)
                 let original = try YouTubeTimedTranscript.webVTT(raw, language: source.languageCode)
                 let sourceStart = try #require(BilingualSubtitleDocument.cues(original).first?.start)
@@ -298,13 +326,9 @@ private var runLiveAcceptance: Bool {
     func longRecommendationSeekAndReopen() async throws {
         let app = AppEnvironment.shared
         let player = app.playerService
-        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
-        app.instancesManager.add(instance)
+        let restore = useStagedLecture(in: app)
+        defer { restore() }
         let watch = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
-        defer {
-            player.stop()
-            app.instancesManager.remove(instance)
-        }
 
         func activeBilingual(at t: Double) throws -> Bool {
             guard let file = player.bilingualPlayback.prepared?.url,
@@ -340,6 +364,8 @@ private var runLiveAcceptance: Bool {
         }
         app.navigationCoordinator.openYouTubeRecommendation(watch, in: app, startTime: 0)
         try await waitForPosition(1)
+        try #require(player.state.currentStream?.url.host == "127.0.0.1" && player.state.duration >= 1800)
+        try #require(player.currentCaption?.url.absoluteURL.host == "127.0.0.1")
         await player.seek(to: 1794)
         try await waitForPosition(1794)
         try await waitForPair(seconds: 5)
@@ -489,9 +515,8 @@ private var runLiveAcceptance: Bool {
         let proof = try String(contentsOf: URL.documentsDirectory.appendingPathComponent("long-last-position"), encoding: .utf8).split(separator: " ")
         try #require(proof.count == 2 && String(proof[0]) != String(ProcessInfo.processInfo.processIdentifier))
         let t = try #require(Double(proof[1]))
-        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
-        app.instancesManager.add(instance)
-        defer { player.stop(); app.instancesManager.remove(instance) }
+        let restore = useStagedLecture(in: app)
+        defer { restore() }
         let url = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
         app.navigationCoordinator.openYouTubeRecommendation(url, in: app)
         let deadline = Date().addingTimeInterval(90)
@@ -499,6 +524,7 @@ private var runLiveAcceptance: Bool {
         while Date() < deadline {
             let current = player.state.currentTime
             if current >= floor(t), current < t+18, player.state.playbackState == .playing {
+                try #require(player.state.currentStream?.url.host == "127.0.0.1")
                 if playingSince == nil { playingSince = .now }
                 if let file = player.bilingualPlayback.prepared?.url,
                    player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) {

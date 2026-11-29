@@ -1,0 +1,223 @@
+"""Stage the public lecture once and serve it to both simulator test processes."""
+import argparse
+import concurrent.futures
+import functools
+import http.server
+import json
+import re
+import subprocess
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+VIDEO_ID = "zjkBMFhNj_g"
+UPSTREAM = "https://yt.chocolatemoo53.com"
+PORT = 18765
+BASE = f"http://127.0.0.1:{PORT}"
+DETAILS = f"/api/v1/videos/{VIDEO_ID}"
+CAPTIONS = f"/api/v1/captions/{VIDEO_ID}"
+BLOCK = 2 * 1024 * 1024
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def curl(url, *args, timeout=20):
+    return subprocess.check_output(
+        ["curl", "-fsSL", "--connect-timeout", "5", "--max-time", str(timeout), *args, url],
+        stderr=subprocess.DEVNULL, timeout=timeout + 2,
+    )
+
+
+def retry(fn, label, deadline):
+    for attempt in range(3):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            return fn()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if attempt < 2:
+                time.sleep(1 + attempt)
+    raise RuntimeError(f"Unable to stage {label} after bounded retries")
+
+
+def download_track(track, dest, deadline):
+    url = track["url"]
+    total = int(track["clen"])
+    remote = urllib.parse.urlsplit(url)
+    if not (0 < total <= 160_000_000 and remote.scheme == "https"):
+        raise ValueError("Unexpected media format")
+    proxy = UPSTREAM + remote.path + "?" + remote.query
+    candidates = list(dict.fromkeys([url, proxy]))
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp, dest.open("wb") as output:
+        headers = Path(tmp) / "headers"
+        part = Path(tmp) / "part"
+        for start in range(0, total, BLOCK):
+            end = min(start + BLOCK, total) - 1
+
+            def read_range():
+                # Keep using whichever origin served the previous verified range.
+                for origin in list(candidates):
+                    try:
+                        curl(origin, "--range", f"{start}-{end}", "--max-filesize", str(BLOCK),
+                             "--dump-header", str(headers), "--output", str(part), timeout=15)
+                        ranges = re.findall(r"(?im)^content-range:\s*bytes (\d+)-(\d+)/(\d+)\s*$",
+                                            headers.read_text(encoding="latin-1"))
+                        if (not ranges or tuple(map(int, ranges[-1])) != (start, end, total)
+                                or part.stat().st_size != end - start + 1):
+                            continue
+                        candidates.remove(origin)
+                        candidates.insert(0, origin)
+                        return part.read_bytes()
+                    except (OSError, subprocess.SubprocessError):
+                        continue
+                raise ValueError("Unverified media range")
+
+            data = retry(read_range, f"{dest.name} bytes {start}-{end}", deadline)
+            if start == 0 and data[4:8] != b"ftyp":
+                raise ValueError("The selected stream is not an MP4 container")
+            output.write(data)
+    print(f"Staged itag {track['itag']}, {total} bytes", flush=True)
+
+
+def prepare(folder):
+    deadline = time.monotonic() + 420
+    details = retry(lambda: json.loads(curl(UPSTREAM + DETAILS)), "lecture metadata", deadline)
+    if details.get("videoId") != VIDEO_ID or int(details["lengthSeconds"]) < 1800:
+        raise ValueError("Wrong source video")
+    formats = details.get("adaptiveFormats", [])
+    video = next((item for item in formats if str(item["itag"]) == "134"), None)
+    audio = [item for item in formats if str(item["itag"]) == "140"]
+    def audio_priority(item):
+        tags = urllib.parse.unquote(item["url"])
+        return ("lang=en" not in tags and not (item.get("audioTrack") or {}).get("audioIsDefault"), "drc=1" in tags)
+
+    if video and audio:
+        selected = [(video, "video.mp4"), (min(audio, key=audio_priority), "audio.m4a")]
+        details["adaptiveFormats"] = [item for item, _ in selected]
+        details["formatStreams"] = []
+    else:
+        muxed = next((item for item in details.get("formatStreams", []) if str(item["itag"]) == "18"), None)
+        if not muxed:
+            raise ValueError("No 360p AVC video/AAC audio or muxed MP4")
+        muxed.setdefault("clen", urllib.parse.parse_qs(urllib.parse.urlsplit(muxed["url"]).query).get("clen", [0])[0])
+        selected = [(muxed, "video.mp4")]
+        details["adaptiveFormats"] = []
+        details["formatStreams"] = [muxed]
+
+    en = next(track for track in details["captions"] if track["language_code"].split("-")[0] == "en")
+    source = urllib.parse.urljoin(UPSTREAM, en["url"])
+    def fetch_captions():
+        body = curl(source, "--max-filesize", "6000000")
+        if not body.startswith(b"WEBVTT") or b"-->" not in body:
+            raise ValueError("Missing English transcript")
+        (folder / "en.vtt").write_bytes(body)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(download_track, item, folder / filename, deadline) for item, filename in selected]
+        jobs.append(pool.submit(retry, fetch_captions, "English captions", deadline))
+        for future in jobs:
+            future.result()
+    for item, filename in selected:
+        item["url"] = BASE + "/" + filename
+    # Reuse the app's phrase boundaries, translation client and timing conversion for a full Chinese track.
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        exe = Path(tmp) / "translate"
+        source_files = [ROOT / "scripts/stage-lecture-captions.swift"]
+        source_files += [ROOT / f"Yattee/Services/Player/{name}.swift" for name in
+                         ["BilingualSubtitleDocument", "GoogleSubtitleTranslation", "YouTubeTranslatedCaptions"]]
+        source_files += [ROOT / f"Yattee/Models/{name}.swift" for name in ["Caption", "DualSubtitlePreferences"]]
+        source_files += sorted((ROOT / "Yattee/ThirdParty/YouTubeTranscript").glob("*.swift"))
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "6", *source_files, "-o", exe], check=True, timeout=90)
+        subprocess.run([exe, folder / "en.vtt", folder / "zh.vtt"], check=True, timeout=240)
+    details["captions"] = [
+        dict(en, url=CAPTIONS + "?lang=en"),
+        {"label": "Simplified Chinese (Google translation)", "language_code": "zh-Hans", "url": CAPTIONS + "?lang=zh-Hans"},
+    ]
+    for key in ["dashUrl", "hlsUrl", "storyboards", "recommendedVideos"]:
+        details.pop(key, None)
+    (folder / "details.json").write_text(json.dumps(details), encoding="utf-8")
+    print(f"Ready: {details['title']}, {details['lengthSeconds']} seconds", flush=True)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def __init__(self, *args, folder, **kwargs):
+        self.folder = folder
+        super().__init__(*args, **kwargs)
+
+    def do_HEAD(self):
+        self.respond(False)
+
+    def do_GET(self):
+        self.respond(True)
+
+    def respond(self, send_body):
+        request = urllib.parse.urlsplit(self.path)
+        paths = {DETAILS: ("details.json", "application/json"), "/health": ("details.json", "application/json"),
+                 "/video.mp4": ("video.mp4", "video/mp4"), "/audio.m4a": ("audio.m4a", "audio/mp4")}
+        if request.path in (CAPTIONS, "/companion" + CAPTIONS):
+            query = urllib.parse.parse_qs(request.query)
+            lang = query.get("tlang", query.get("lang", ["en"]))[0]
+            if lang not in ("zh-Hans", "en"):
+                self.send_error(404)
+                return
+            name, mime = ("zh.vtt" if lang == "zh-Hans" else "en.vtt"), "text/vtt; charset=utf-8"
+        elif request.path in paths:
+            name, mime = paths[request.path]
+        else:
+            self.send_error(404)
+            return
+        path = self.folder / name
+        if not path.is_file():
+            self.send_error(404)
+            return
+        size = path.stat().st_size
+        first, last = 0, size - 1
+        value = self.headers.get("Range")
+        if value is not None:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+            if match and any(match.groups()):
+                low, high = match.groups()
+                first = int(low) if low else max(0, size - int(high))
+                last = min(last, int(high)) if low and high else last
+            else:
+                first = size
+            if first > last:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+        self.send_response(206 if value is not None else 200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(last - first + 1))
+        if value is not None:
+            self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        self.end_headers()
+        if send_body:
+            with path.open("rb") as f:
+                f.seek(first)
+                remaining = last - first + 1
+                try:
+                    while remaining:
+                        block = f.read(min(remaining, 64 * 1024))
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                        remaining -= len(block)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # Normal when mpv seeks and closes a previous range.
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "serve"))
+    parser.add_argument("folder", type=Path)
+    args = parser.parse_args()
+    if args.action == "prepare":
+        prepare(args.folder)
+    else:
+        if not (args.folder / "details.json").is_file():
+            raise SystemExit("Stage the lecture before starting the HTTP server")
+        handler = functools.partial(Handler, folder=args.folder)
+        with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler) as server:
+            server.serve_forever()

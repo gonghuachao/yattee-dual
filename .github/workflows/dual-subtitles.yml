@@ -50,6 +50,19 @@ jobs:
         with:
           name: Yattee-Dual-unsigned
           path: Yattee-Dual.ipa
+      - name: Stage the real long lecture on the runner for seek and relaunch checks
+        if: matrix.platform == 'iPad-simulator'
+        run: |
+          stage_dir=$(mktemp -d "$RUNNER_TEMP/lecture.XXXXXX")
+          echo "LECTURE_STAGE=$stage_dir" >> "$GITHUB_ENV"
+          python3 scripts/stage-long-lecture.py prepare "$stage_dir"
+          nohup python3 scripts/stage-long-lecture.py serve "$stage_dir" > "$stage_dir/server.log" 2>&1 < /dev/null &
+          echo $! > "$stage_dir/server.pid"
+          for attempt in {1..25}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:18765/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
       - name: Boot the iPad simulator
         if: matrix.platform == 'iPad-simulator'
         run: |
@@ -81,6 +94,11 @@ jobs:
           xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeAppRelaunchTests
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
           test "$(cat "$container/Documents/app-relaunch-verified")" = verified
+      - name: Remove temporary lecture media
+        if: always() && matrix.platform == 'iPad-simulator' && env.LECTURE_STAGE != ''
+        run: |
+          if test -s "$LECTURE_STAGE/server.pid"; then kill "$(cat "$LECTURE_STAGE/server.pid")" || true; fi
+          rm -rf "$LECTURE_STAGE"
       - name: Import from external Safari and select videos in reverse order
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator'
         run: bash scripts/check-safari-playlist.sh
@@ -91,6 +109,11 @@ jobs:
       - name: Report iPad test results
         if: always() && matrix.platform == 'iPad-simulator'
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.platform == 'iPad-simulator'
+        with:
+          name: iPad-playback-preview
+          path: ${{ runner.temp }}/cold-brew-bilingual.png
   safari-import:
     runs-on: xcode-27
     timeout-minutes: 50
@@ -164,7 +187,7 @@ jobs:
 
   publish:
     if: github.ref == 'refs/heads/feature/dual-subtitles'
-    needs: build
+    needs: [build, safari-import]
     runs-on: ubuntu-latest
     permissions:
       contents: write
