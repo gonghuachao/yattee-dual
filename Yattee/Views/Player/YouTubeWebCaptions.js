@@ -6,11 +6,21 @@
     const nativeFetch = window.fetch.bind(window);
     const videoID = () => new URL(location.href).searchParams.get("v") || location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1];
     function reset() {
-        english=null; chinese=null; askedForChinese=false; blocked=false; originalTrack=null; rows = null; loaded = ""; previousTime = -1;
+        english=null; chinese=null; askedForChinese=false; blocked=false; originalTrack=null; requestedOriginal=false; rows = null; loaded = ""; previousTime = -1;
         panel?.remove(); panel = null;
         originalParent?.classList.remove("yattee-bilingual-active"); originalParent = null;
     }
     let english = null, chinese = null, askedForChinese = false, blocked = false, originalTrack = null;
+    let requestedOriginal = false;
+    const isEnglish = track => /^en(?:-|$)/i.test(track?.languageCode || "");
+    const isChinese = language => /^zh-(Hans|CN)$/i.test(language || "");
+    function selectOriginal(player, track) {
+        if (!track || !player?.setOption || requestedOriginal) return;
+        requestedOriginal = true;
+        const original = { ...track };
+        delete original.translationLanguage;
+        player.setOption("captions", "track", original);
+    }
     function parseResponse(response) {
         if (typeof response !== "string" || response.length > 6000000) return [];
         if (response.trimStart().startsWith("{")) {
@@ -40,8 +50,10 @@
         if (status < 200 || status >= 300 || !body) {
             if (status===429 || url.searchParams.has("tlang")) {
                 blocked=true;
-                if (url.searchParams.has("tlang") && originalTrack) {
-                    document.getElementById("movie_player")?.setOption?.("captions","track",originalTrack);
+                if (url.searchParams.has("tlang")) {
+                    const player = document.getElementById("movie_player");
+                    const selected = player?.getOption?.("captions", "track");
+                    selectOriginal(player, originalTrack ?? (isEnglish(selected) ? selected : null));
                 }
                 window.webkit?.messageHandlers?.captionStatus?.postMessage(status===429 ? "limited" : "unavailable");
             }
@@ -51,8 +63,8 @@
         try { parsed=parseResponse(body); } catch { return; }
         if (!parsed.length) return;
         const target=url.searchParams.get("tlang");
-        if (!target) english=parsed;
-        else if (/^zh-(Hans|CN)$/i.test(target) && parsed.some(c=>/\p{Script=Han}/u.test(c.text))) chinese=parsed;
+        if (!target) { english=parsed; requestedOriginal=false; }
+        else if (isChinese(target) && parsed.some(c=>/\p{Script=Han}/u.test(c.text))) chinese=parsed;
         if (english && chinese) {
             rows=[english,chinese]; loaded=activeVideo; update();
         }
@@ -72,19 +84,27 @@
         if (!loaded && !blocked && !player.classList.contains("ad-showing")) {
             const tracks=player.getOption?.("captions","tracklist") || [];
             const audio=player.getAudioTrack?.()?.captionTracks || [];
-            const en=[...tracks,...audio].find(t=>t.languageCode==="en" && t.kind!=="asr") ||
-                     [...tracks,...audio].find(t=>t.languageCode==="en");
+            const en=[...tracks,...audio].find(t=>isEnglish(t) && t.kind!=="asr") ||
+                     [...tracks,...audio].find(isEnglish);
             const selected=player.getOption?.("captions","track");
-            if (!english && en && selected?.languageCode!=="en") player.setOption?.("captions","track",en);
+            if (!english) {
+                if (!isEnglish(selected)) selectOriginal(player, en);
+                else if (selected.translationLanguage &&
+                         (chinese || !isChinese(selected.translationLanguage.languageCode))) {
+                    // YouTube can restore a translated track before our first tick.
+                    // Keep its returned cues and request the missing source track.
+                    selectOriginal(player, selected);
+                }
+            }
             if (player.isSubtitlesOn?.()===false) player.toggleSubtitlesOn?.();
-            if (english && !askedForChinese && (selected?.languageCode==="en" || en)) {
+            if (english && !chinese && !askedForChinese && (isEnglish(selected) || en)) {
                 const languages=player.getOption?.("captions","translationLanguages") || [];
-                const zh=languages.find(t => /^zh-(Hans|CN)$/i.test(t.languageCode));
+                const zh=languages.find(t => isChinese(t.languageCode));
                 if (zh) {
                     askedForChinese=true;
-                    originalTrack={...(selected?.languageCode==="en" ? selected : en)};
+                    originalTrack={...(isEnglish(selected) ? selected : en)};
                     delete originalTrack.translationLanguage;
-                    player.setOption("captions","track",{...(selected?.languageCode==="en" ? selected : en),translationLanguage:zh});
+                    player.setOption("captions","track",{...(isEnglish(selected) ? selected : en),translationLanguage:zh});
                 }
             }
         }

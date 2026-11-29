@@ -41,7 +41,7 @@ function element() {
     };
 }
 
-async function watchWithTranslation(status) {
+async function watchWithTranslation(status, { translatedOnEntry = false } = {}) {
     const id = "a_B-c9d8e7F";
     const captionURL = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=en";
     const player = element();
@@ -65,18 +65,20 @@ async function watchWithTranslation(status) {
     window.top = window;
     const english = { languageCode: "en" };
     const selections = [];
+    let currentTrack = translatedOnEntry ? { ...english, translationLanguage: { languageCode: "zh-Hans" } } : english;
     player.isSubtitlesOn = () => true;
-    player.getOption = (_, key) => ({ track: english, tracklist: [english], translationLanguages: [{ languageCode: "zh-Hans" }] })[key];
+    player.getOption = (_, key) => ({ track: currentTrack, tracklist: [english], translationLanguages: [{ languageCode: "zh-Hans" }] })[key];
     player.setOption = (_, key, track) => {
         selections.push(track);
-        if (track.translationLanguage) window.fetch(captionURL + "&tlang=zh-Hans");
+        currentTrack = track;
+        window.fetch(track.translationLanguage ? captionURL + "&tlang=zh-Hans" : captionURL);
     };
     let advance;
     vm.runInNewContext(source("Yattee/Views/Player/YouTubeWebCaptions.js"), {
         window, document, URL, Request, XMLHttpRequest: class { open() {} },
         location: new URL("https://www.youtube.com/watch?v=" + id), setInterval: fn => { advance = fn; }
     });
-    await window.fetch(captionURL);
+    await window.fetch(translatedOnEntry ? captionURL + "&tlang=zh-Hans" : captionURL);
     await tick();
     advance();
     await tick();
@@ -100,4 +102,20 @@ test("a real player refusal restores English without retrying the translation", 
     assert.equal(selections.length, 2);
     assert.equal(selections[1].languageCode, "en");
     assert.equal(selections[1].translationLanguage, undefined);
+});
+
+test("a page that opens with YouTube auto-translate selected obtains the original English too", async () => {
+    const { player, selections } = await watchWithTranslation(200, { translatedOnEntry: true });
+    assert.equal(selections.length, 1);
+    assert.equal(selections[0].languageCode, "en");
+    assert.equal(selections[0].translationLanguage, undefined);
+    assert.deepEqual(player.children.at(-1).children.map(line => line.textContent), ["Hello", "你好"]);
+});
+
+test("a declined translation on entry restores the source track", async () => {
+    const { notices, selections } = await watchWithTranslation(429, { translatedOnEntry: true });
+    assert.deepEqual(notices, ["limited"]);
+    assert.equal(selections.length, 1);
+    assert.equal(selections[0].languageCode, "en");
+    assert.equal(selections[0].translationLanguage, undefined);
 });
