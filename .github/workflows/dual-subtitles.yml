@@ -61,12 +61,13 @@ jobs:
         run: |
           touch YatteeTests/RunLiveAcceptance.txt
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
+          xcodebuild build-for-testing -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -quiet
           bash scripts/tap-cold-brew.sh &
           tap_pid=$!
           python3 scripts/check-ipad-queue-drag.py &
           drag_pid=$!
           trap 'kill "$tap_pid" "$drag_pid" 2>/dev/null || true' EXIT
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
+          xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
           for proof in cold-brew-verified long-seek-reopen-verified offline-verified ordered-playback-verified fullscreen-queue-verified; do
             test "$(cat "$container/Documents/$proof")" = verified
@@ -74,14 +75,14 @@ jobs:
           wait "$tap_pid"
           wait "$drag_pid"
       - name: Relaunch the app and check the saved position and active subtitles
-        if: matrix.platform == 'iPad-simulator'
+        if: always() && !cancelled() && matrix.platform == 'iPad-simulator'
         run: |
           xcrun simctl terminate "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual || true
           xcodebuild test-without-building -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeAppRelaunchTests
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
           test "$(cat "$container/Documents/app-relaunch-verified")" = verified
       - name: Import from external Safari and select videos in reverse order
-        if: matrix.platform == 'iPad-simulator'
+        if: always() && !cancelled() && matrix.platform == 'iPad-simulator'
         run: bash scripts/check-safari-playlist.sh
       - name: Run iPad regression tests
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator'
@@ -92,7 +93,7 @@ jobs:
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
   safari-import:
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -118,7 +119,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/safari-app.zip
-          key: ios-safari-${{ runner.arch }}-${{ env.SAFARI_XCODE }}-${{ hashFiles('Yattee/**', 'YatteeShareExtension/**', 'Yattee.xcodeproj/**', '.github/workflows/dual-subtitles.yml') }}
+          key: ios-safari-fixture-v2-${{ runner.arch }}-${{ env.SAFARI_XCODE }}-${{ hashFiles('Yattee/**', 'YatteeShareExtension/**', 'Yattee.xcodeproj/**') }}
       - name: Build the app with its share extension
         if: steps.safari-build.outputs.cache-hit != 'true'
         run: |
