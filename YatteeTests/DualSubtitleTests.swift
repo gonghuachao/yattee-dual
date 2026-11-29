@@ -60,7 +60,17 @@ struct DualSubtitleTests {
             #expect(events.allSatisfy { $0.contains(",0:00:01.50,0:00:09.00,") })
             switch background {
             case .perLine:
-                #expect(panels.count == rows.count && Set(panels).count == rows.count)
+                try #require(panels.count == 1)
+                #expect(panels[0].contains(#"\p1\c&H080808&\alpha&H40&}m 0 0 l "#))
+                #expect(!panels[0].contains(" b "))
+                #expect(rows.allSatisfy { $0.contains(#"\an7\pos("#) })
+                let textLeft = rows.compactMap { $0.components(separatedBy: #"\pos("#).last?.split(separator: ",").first }
+                #expect(Set(textLeft).count == 1)
+                // Every right-edge step first reaches the joint, then travels sideways at that exact Y.
+                let drawing = try #require(panels[0].split(separator: "}").last)
+                let moves = drawing.components(separatedBy: " l ").map { $0.split(separator: " ").compactMap { Int($0) } }
+                let steps = moves.dropFirst(2).dropLast()
+                #expect(!steps.isEmpty && steps.allSatisfy { $0.count == 4 && $0[1] == $0[3] })
             case .sharedPanel:
                 #expect(panels.count == 1)
             case .outline:
@@ -99,6 +109,10 @@ struct DualSubtitleTests {
                 let legacy = document.replacingOccurrences(of: "; Yattee bilingual background: sharedPanel\n", with: "")
                 let restyled = try #require(BilingualSubtitleDocument.restyled(legacy, background: .perLine))
                 #expect(restyled.contains("English") && restyled.contains("中文"))
+                let oldPerLine = document.replacingOccurrences(of: "background: sharedPanel", with: "background: perLine")
+                let joined = try #require(BilingualSubtitleDocument.restyled(oldPerLine, background: .perLine))
+                #expect(joined.contains("; Continuous row backdrop v1"))
+                #expect(BilingualSubtitleDocument.restyled(joined, background: .perLine) == nil)
                 try FileManager.default.removeItem(at: en.url)
                 try FileManager.default.removeItem(at: zh.url)
             }

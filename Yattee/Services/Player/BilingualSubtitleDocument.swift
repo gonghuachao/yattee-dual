@@ -112,7 +112,7 @@ enum BilingualSubtitleDocument {
     private static func header(_ background: BilingualSubtitleBackground) -> String {
         """
         [Script Info]
-        ; Yattee bilingual background: \(background.rawValue)
+        ; Yattee bilingual background: \(background.rawValue)\(background == .perLine ? "\n; Continuous row backdrop v1" : "")
         ScriptType: v4.00+
         PlayResX: 1280
         PlayResY: 720
@@ -133,6 +133,20 @@ enum BilingualSubtitleDocument {
         let english: Bool
     }
 
+    private static let linePadding = 8 // 0.25em of the 33-unit base font.
+    private static func joinedBackdrop(_ rows: [Row], x: Int, y: Int, columns: String) -> String {
+        // One filled outline eliminates both transparent seams and double-alpha overlaps.
+        let widths = rows.map { $0.width + 2 * linePadding }
+        var path = "m 0 0 l \(widths[0]) 0"
+        for i in widths.indices.dropFirst() where widths[i] != widths[i - 1] {
+            let boundary = i * 44
+            path += " l \(widths[i - 1]) \(boundary) \(widths[i]) \(boundary)"
+        }
+        let bottom = rows.count * 44
+        path += " l \(widths[widths.count - 1]) \(bottom) 0 \(bottom)"
+        return "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H080808&\\alpha&H40&}\(path)\n"
+    }
+
     private static func events(_ rows: [Row], columns: String, background: BilingualSubtitleBackground) -> String {
         guard let maxWidth = rows.map(\.width).max() else { return "" }
         let height = rows.count * 44 + 22
@@ -142,15 +156,19 @@ enum BilingualSubtitleDocument {
             let path = "m \(r) 0 l \(w-r) 0 b \(w-k) 0 \(w) \(k) \(w) \(r) l \(w) \(h-r) b \(w) \(h-k) \(w-k) \(h) \(w-r) \(h) l \(r) \(h) b \(k) \(h) 0 \(h-k) 0 \(h-r) l 0 \(r) b 0 \(k) \(k) 0 \(r) 0"
             return "Dialogue: 0,\(columns){\\an7\\pos(\(640 - w / 2),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
         }
-        var output = background == .sharedPanel ? panel(width: maxWidth + 48, height: height, y: top, radius: 15) : ""
+        let groupX = 640 - (maxWidth + 2 * linePadding) / 2
+        var output: String
+        switch background {
+        case .sharedPanel: output = panel(width: maxWidth + 48, height: height, y: top, radius: 15)
+        case .perLine: output = joinedBackdrop(rows, x: groupX, y: top + 8, columns: columns)
+        case .outline: output = ""
+        }
         for (index, row) in rows.enumerated() {
             let textY = top + index * 44 + (row.english ? 14 : 10)
-            if background == .perLine {
-                output += panel(width: row.width + 20, height: row.english ? 36 : 40, y: textY - 2, radius: 7)
-            }
             let font = row.english ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\fs39\\c&HFFFFFF&"
             let outline = background == .outline ? "\\bord1.6\\3c&H101010&" : ""
-            output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(textY))\(font)\(outline)}\(row.text)\n"
+            let position = background == .perLine ? "\\an7\\pos(\(groupX + linePadding),\(textY))" : "\\an8\\pos(640,\(textY))"
+            output += "Dialogue: 1,\(columns){\(position)\(font)\(outline)}\(row.text)\n"
         }
         return output
     }
@@ -180,8 +198,9 @@ enum BilingualSubtitleDocument {
 
     /// Rebuild only our downloaded ASS events, including files saved before styles were selectable.
     static func restyled(_ ass: String, background: BilingualSubtitleBackground) -> String? {
-        guard ass.hasPrefix("[Script Info]"), ass.contains("Style: Base,Helvetica Neue,33,"),
-              !ass.contains("; Yattee bilingual background: \(background.rawValue)\n") else { return nil }
+        guard ass.hasPrefix("[Script Info]"), ass.contains("Style: Base,Helvetica Neue,33,") else { return nil }
+        if ass.contains("; Yattee bilingual background: \(background.rawValue)\n"),
+           background != .perLine || ass.contains("; Continuous row backdrop v1\n") { return nil }
         let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
         let chineseFont = measurementFont(makeChineseFont())
         var columns = "", rows: [Row] = [], output = header(background)

@@ -4,6 +4,8 @@
     if (window.top !== window || !["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) return;
     const background = "__YATTEE_BACKGROUND__";
     let activeVideo = "", loaded = "", rows = null, panel, originalParent, previousTime = -1;
+    const perLine = background !== "outline" && background !== "sharedPanel";
+    let previousWidth = -1, previousHeight = -1;
     const nativeFetch = window.fetch.bind(window);
     const videoID = () => new URL(location.href).searchParams.get("v") || location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1];
     let pendingSince = null, initializedCC = false;
@@ -140,6 +142,42 @@
         }
         update();
     }
+    function fitBackdrop() {
+        const bounds = panel.getBoundingClientRect();
+        const bands = [];
+        for (const line of [panel.children[0], panel.children[1]]) {
+            const box = line.getBoundingClientRect();
+            const visualLines = [];
+            for (const rect of line.children[0].getClientRects()) {
+                if (!rect.width) continue;
+                const last = visualLines[visualLines.length - 1];
+                if (last && Math.abs(last.top - rect.top) < 0.5) {
+                    // Different bidi runs can produce more than one fragment on a visual line.
+                    last.left = Math.min(rect.left, last.left);
+                    last.right = Math.max(rect.right, last.right);
+                } else visualLines.push({top: rect.top, left: rect.left, right: rect.right});
+            }
+            const pitch = box.height / visualLines.length;
+            visualLines.forEach((row, index) => bands.push({
+                width: row.right - row.left, top: box.top - bounds.top + index * pitch,
+                bottom: box.top - bounds.top + (index + 1) * pitch, left: row.left - bounds.left
+            }));
+        }
+        if (!bands.length) return;
+        const x = bands[0].left, first = bands[0], last = bands[bands.length - 1];
+        const points = [];
+        const point = (px, py) => points.push(px + "px " + py + "px");
+        point(x, first.top);
+        point(x + first.width, first.top);
+        for (let i = 1; i < bands.length; i++) {
+            point(x + bands[i - 1].width, bands[i].top);
+            point(x + bands[i].width, bands[i].top);
+        }
+        point(x + last.width, last.bottom);
+        point(x, last.bottom);
+        panel.children[2].style.clipPath = "polygon(" + points.join(",") + ")";
+        panel.style.marginLeft = (bounds.width / 2 - x - Math.max(...bands.map(b => b.width)) / 2) + "px";
+    }
     function update() {
         if (!rows) return;
         const video = document.querySelector("#movie_player video") || document.querySelector("video");
@@ -166,13 +204,18 @@
                 if (background === "outline") {
                     text.style.webkitTextStroke = ".10em #101010";
                     text.style.paintOrder = "stroke fill";
-                } else if (background !== "sharedPanel") {
-                    // Inline boxes are cloned for each visual line when the browser wraps the text.
-                    text.style.cssText = "background:rgba(16,16,16,.76);border-radius:.24em;padding:.03em .30em;-webkit-box-decoration-break:clone;box-decoration-break:clone";
+                } else if (perLine) {
+                    text.style.cssText = "padding:0 .25em;-webkit-box-decoration-break:clone;box-decoration-break:clone";
                     text.style.color = color;
                 }
                 line.append(text);
                 panel.append(line);
+            }
+            if (perLine) {
+                panel.style.textAlign = "left";
+                const backdrop = document.createElement("div");
+                backdrop.style.cssText = "position:absolute;inset:0;z-index:-1;background:rgba(8,8,8,.75)";
+                panel.append(backdrop);
             }
             parent.append(panel); previousTime=-1;
         }
@@ -181,11 +224,16 @@
         const height = Math.min(video.clientHeight || parent.clientWidth * 9 / 16,
             video.videoWidth && video.videoHeight ? parent.clientWidth * video.videoHeight / video.videoWidth : parent.clientWidth * 9 / 16);
         panel.style.fontSize = Math.max(15, height * .042) + "px";
-        if (time === previousTime) return;
-        previousTime = time;
-        const top=current(rows[0], time), bottom=current(rows[1], time);
-        panel.children[0].children[0].textContent=top; panel.children[1].children[0].textContent=bottom;
-        panel.hidden=!(top && bottom);
+        const resized = previousWidth !== parent.clientWidth || previousHeight !== height;
+        if (time === previousTime && !resized) return;
+        const wasHidden = panel.hidden;
+        previousTime = time; previousWidth = parent.clientWidth; previousHeight = height;
+        const top = current(rows[0], time), bottom = current(rows[1], time);
+        const en = panel.children[0].children[0], zh = panel.children[1].children[0];
+        const changed = en.textContent !== top || zh.textContent !== bottom;
+        if (changed) { en.textContent = top; zh.textContent = bottom; }
+        panel.hidden = !(top && bottom);
+        if (perLine && !panel.hidden && (changed || resized || wasHidden)) fitBackdrop();
     }
     // Read only the caption responses the official player itself requested. Its
     // own English and Auto-translate controls issue both requests in this session.

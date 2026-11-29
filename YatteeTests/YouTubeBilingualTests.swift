@@ -177,7 +177,16 @@ struct YouTubeBilingualTests {
                             if r > 135 && g > 135 && b > 135 { white.append(y) }
                         }
                     }
-                    if let top = yellow.min(), let low = white.max(), top > frame.height / 2, low > (yellow.max() ?? 0) { return }
+                    if let top = yellow.min(), let low = white.max(), top > frame.height / 2, low > (yellow.max() ?? 0) {
+                        // Both fixture lines cross center. At their joint (648/720), the black movie
+                        // must show one uniform translucent fill above, on and below the boundary.
+                        let reds = [642, 646, 650].map { y in
+                            Int(frame.bgr0[(y * frame.height / 720) * frame.stride + (frame.width / 2) * 4 + 2])
+                        }
+                        #expect(reds.allSatisfy { (4...8).contains($0) })
+                        #expect((reds.max() ?? 0) - (reds.min() ?? 0) <= 1)
+                        return
+                    }
                 }
             }
             try await Task.sleep(for: .milliseconds(70))
@@ -300,8 +309,8 @@ private var runLiveAcceptance: Bool {
                 let panels = firstEvents.filter { $0.hasPrefix("Dialogue: 0,") }
                 let textRows = firstEvents.filter { $0.hasPrefix("Dialogue: 1,") }
                 try #require(document.contains("; Yattee bilingual background: perLine\n"))
-                try #require(panels.count == textRows.count && textRows.count >= 2)
-                try #require(panels.allSatisfy { $0.contains(#"\p1\c&H101010&\alpha&H40&"#) && $0.contains(" b ") })
+                try #require(panels.count == 1 && textRows.count >= 2)
+                try #require(panels[0].contains(#"\p1\c&H080808&\alpha&H40&}m 0 0 l "#) && !panels[0].contains(" b "))
                 let upper = try #require(english.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
                 let lower = try #require(chinese.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
                 try #require(!upper.isEmpty && lower.range(of: #"\p{Han}"#, options: .regularExpression) != nil)

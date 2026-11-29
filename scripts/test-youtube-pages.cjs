@@ -33,23 +33,33 @@ test("only the YouTube home page exports recommendation links", () => {
     assert.deepEqual(Object.keys(read()), []);
 });
 
-function element() {
+function element(wrapEnglish = false) {
     const classes = new Set();
     return {
         children: [], style: {}, isConnected: true, remove() {},
-        append(child) { this.children.push(child); },
+        append(child) { child.parent = this; this.children.push(child); },
+        getBoundingClientRect() {
+            const index = this.parent?.children.indexOf(this);
+            const top = index === 1 ? (wrapEnglish ? 52 : 26) : 0;
+            return {left: 0, top, width: 120, height: wrapEnglish && index === 0 ? 52 : 26};
+        },
+        getClientRects() {
+            const top = this.parent.getBoundingClientRect().top;
+            const widths = this.textContent === "Hello" ? (wrapEnglish ? [110, 40] : [110]) : [70];
+            return widths.map((width, i) => ({left: 0, right: width, top: top + i * 26, width}));
+        },
         classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) }
     };
 }
 
-async function watchWithTranslation(status, { translatedOnEntry = false, hasChinese = true, background = "perLine" } = {}) {
+async function watchWithTranslation(status, { translatedOnEntry = false, hasChinese = true, background = "perLine", wrapEnglish = false } = {}) {
     const id = "a_B-c9d8e7F";
     const captionURL = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=en";
     const player = element();
     player.clientWidth = 900;
     const video = { currentTime: 1, closest: () => player };
     const document = {
-        head: element(), createElement: element, addEventListener() {},
+        head: element(), createElement: () => element(wrapEnglish), addEventListener() {},
         getElementById: id => id === "movie_player" ? player : null, querySelector: () => video
     };
     const notices = [];
@@ -93,7 +103,11 @@ test("native YouTube track selection supplies the two timed lines", async () => 
     assert.equal(nativeHiddenOnFirstRequest, true);
     assert.equal(selections[0].translationLanguage.languageCode, "zh-Hans");
     const [english, chinese] = player.children.at(-1).children.map(line => line.children[0]);
-    assert.match(english.style.cssText, /box-decoration-break:clone/);
+    assert.match(english.style.cssText, /padding:0 .25em/);
+    const panel = player.children.at(-1);
+    assert.equal(panel.style.textAlign, "left");
+    assert.match(panel.children[2].style.cssText, /rgba\(8,8,8,.75\)/);
+    assert.equal(panel.children[2].style.clipPath, "polygon(0px 0px,110px 0px,110px 26px,70px 26px,70px 52px,0px 52px)");
     assert.equal(english.textContent, "Hello");
     assert.equal(english.style.color, "#ffff00");
     assert.equal(chinese.textContent, "你好");
@@ -104,6 +118,12 @@ test("native YouTube track selection supplies the two timed lines", async () => 
     player.isSubtitlesOn = () => true;
     advance();
     assert.equal(player.children.at(-1).hidden, false);
+});
+
+test("wrapped English and Chinese form a gapless long-short-long silhouette", async () => {
+    const { player } = await watchWithTranslation(200, { wrapEnglish: true });
+    const shape = player.children.at(-1).children[2].style.clipPath;
+    assert.equal(shape, "polygon(0px 0px,110px 0px,110px 26px,40px 26px,40px 52px,70px 52px,70px 78px,0px 78px)");
 });
 
 test("web playback honors shared and outline backgrounds", async () => {
@@ -135,7 +155,7 @@ test("a page that opens with YouTube auto-translate selected obtains the origina
     assert.equal(selections.length, 1);
     assert.equal(selections[0].languageCode, "en");
     assert.equal(selections[0].translationLanguage, undefined);
-    assert.deepEqual(player.children.at(-1).children.map(line => line.children[0].textContent), ["Hello", "你好"]);
+    assert.deepEqual(player.children.at(-1).children.slice(0, 2).map(line => line.children[0].textContent), ["Hello", "你好"]);
 });
 
 test("a declined translation on entry restores the source track", async () => {
