@@ -56,7 +56,7 @@ class ShareViewController: UIViewController {
     }
 
     private func sendRows(_ rows: [SharedRecommendation], host: String) {
-        guard let data = try? JSONEncoder().encode(rows.prefix(28)), data.count <= 64_000 else { return }
+        guard let data = try? JSONEncoder().encode(Array(rows.prefix(28))), data.count <= 64_000 else { return }
         var components = URLComponents()
         components.scheme = "yattee-dual"
         components.host = host
