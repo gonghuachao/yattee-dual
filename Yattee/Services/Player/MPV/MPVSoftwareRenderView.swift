@@ -14,6 +14,7 @@ import UIKit
 import UIKit
 #endif
 import CoreMedia
+import CoreVideo
 
 #if targetEnvironment(simulator) && (os(iOS) || os(tvOS))
 
@@ -52,12 +53,6 @@ final class MPVSoftwareRenderView: UIView {
     
     /// Tracks whether first frame has been rendered
     private var hasRenderedFirstFrame = false
-    
-    /// Tracks whether MPV has signaled it has a frame ready
-    private var mpvHasFrameReady = false
-    
-    /// Generation counter to invalidate stale frame callbacks
-    private var frameGeneration: UInt = 0
     
     /// Callback when first frame is rendered
     var onFirstFrameRendered: (() -> Void)?
@@ -115,10 +110,13 @@ final class MPVSoftwareRenderView: UIView {
     
     @objc private func appDidEnterBackground() {
         displayLink?.isPaused = true
+        updatePiPTimer()
         MPVLogging.logDisplayLink("paused", isPaused: true, reason: "enterBackground")
     }
     
     @objc private func appDidBecomeActive() {
+        pipTimer?.invalidate()
+        pipTimer = nil
         displayLink?.isPaused = false
         MPVLogging.logDisplayLink("resumed", isPaused: false, reason: "becomeActive")
         
@@ -130,6 +128,7 @@ final class MPVSoftwareRenderView: UIView {
     }
     
     deinit {
+        pipTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
         stopDisplayLink()
         
@@ -224,16 +223,6 @@ final class MPVSoftwareRenderView: UIView {
             }
         }
         
-        // Set up video frame callback
-        client.onVideoFrameReady = { [weak self] in
-            guard let self else { return }
-            let capturedGeneration = self.frameGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.frameGeneration == capturedGeneration else { return }
-                self.mpvHasFrameReady = true
-            }
-        }
-        
         await MainActor.run {
             // Allocate initial render buffer
             let scale = contentScaleFactor
@@ -255,7 +244,7 @@ final class MPVSoftwareRenderView: UIView {
     
     /// Update time position for frame timestamps.
     func updateTimePosition(_ time: Double) {
-        // Not used in software rendering, but kept for API compatibility
+        presentationTime = time
     }
     
     // MARK: - Buffer Management
@@ -365,9 +354,7 @@ final class MPVSoftwareRenderView: UIView {
     
     /// Reset first frame tracking.
     func resetFirstFrameTracking() {
-        frameGeneration += 1
         hasRenderedFirstFrame = false
-        mpvHasFrameReady = false
     }
     
     /// Clear the render view to black.
@@ -438,6 +425,11 @@ final class MPVSoftwareRenderView: UIView {
         
         // Convert buffer to CGImage and update layer
         if let image = bufferToCGImage() {
+            let now = CACurrentMediaTime()
+            if captureFramesForPiP || (preparesAutomaticPiP && now - lastInlinePiPCapture >= 1) {
+                lastInlinePiPCapture = now
+                capturePiPSample(image)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.layer.contents = image
@@ -449,7 +441,6 @@ final class MPVSoftwareRenderView: UIView {
             // Notify on first frame rendered
             if !hasRenderedFirstFrame {
                 hasRenderedFirstFrame = true
-                mpvHasFrameReady = true
                 DispatchQueue.main.async { [weak self] in
                     self?.onFirstFrameRendered?()
                 }
@@ -496,16 +487,57 @@ final class MPVSoftwareRenderView: UIView {
         return image
     }
     
-    // MARK: - PiP Compatibility Stubs
-    
-    /// These properties/methods exist for API compatibility with MPVRenderView.
-    /// PiP is not supported in software rendering mode.
-    
-    var captureFramesForPiP: Bool = false
-    var isPiPActive: Bool = false
-    var videoContentWidth: Int = 0
-    var videoContentHeight: Int = 0
+    // MARK: - Picture in Picture
+
+    var preparesAutomaticPiP = false
+    private var lastInlinePiPCapture: CFTimeInterval = 0
+    private var presentationTime = 0.0
+    var captureFramesForPiP = false
+    var isPiPActive = false {
+        didSet { updatePiPTimer() }
+    }
+    private var pipTimer: Timer?
+
+    private func updatePiPTimer() {
+        guard isPiPActive, UIApplication.shared.applicationState == .background else {
+            pipTimer?.invalidate()
+            pipTimer = nil
+            return
+        }
+        guard pipTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 24, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displayLinkFired() }
+        }
+        pipTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    var videoContentWidth = 0
+    var videoContentHeight = 0
     var onFrameReady: ((CVPixelBuffer, CMTime) -> Void)?
+
+    private func capturePiPSample(_ image: CGImage) {
+        guard let callback = onFrameReady else { return }
+        let width = min(image.width, 480)
+        let height = max(1, image.height * width / image.width)
+        var buffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, options, &buffer) == kCVReturnSuccess,
+              let buffer else { return }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+        else {
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            return
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let time = CMTime(seconds: presentationTime, preferredTimescale: 90_000)
+        DispatchQueue.main.async { callback(buffer, time) }
+    }
 
     func clearMainViewForPiP() {
         clearToBlack()

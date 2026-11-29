@@ -2,6 +2,7 @@
 // Leave YouTube's controls, playback, consent and sign-in UI intact.
 (() => {
     if (window.top !== window || !["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) return;
+    const background = "__YATTEE_BACKGROUND__";
     let activeVideo = "", loaded = "", rows = null, panel, originalParent, previousTime = -1;
     const nativeFetch = window.fetch.bind(window);
     const videoID = () => new URL(location.href).searchParams.get("v") || location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1];
@@ -153,8 +154,26 @@
             panel?.remove();
             hideNative(parent);
             panel = document.createElement("div");
-            panel.style.cssText = "position:absolute;bottom:2%;left:50%;transform:translateX(-50%);max-width:92%;width:max-content;box-sizing:border-box;padding:.45em .9em;background:rgba(16,16,16,.76);border-radius:.65em;pointer-events:none;z-index:50;text-align:center;line-height:1.42;font-family:Arial,'PingFang SC',sans-serif;font-weight:400;white-space:normal";
-            for (const color of ["#ffff00","#ffffff"]) { const line = document.createElement("div"); line.style.color=color; panel.append(line); }
+            panel.style.cssText = "position:absolute;bottom:2%;left:50%;transform:translateX(-50%);max-width:92%;width:max-content;box-sizing:border-box;padding:.45em .9em;pointer-events:none;z-index:50;text-align:center;line-height:1.42;font-family:Arial,'PingFang SC',sans-serif;font-weight:400;white-space:normal";
+            if (background === "sharedPanel") {
+                panel.style.background = "rgba(16,16,16,.76)";
+                panel.style.borderRadius = ".65em";
+            }
+            for (const color of ["#ffff00", "#ffffff"]) {
+                const line = document.createElement("div");
+                const text = document.createElement("span");
+                text.style.color = color;
+                if (background === "outline") {
+                    text.style.webkitTextStroke = ".10em #101010";
+                    text.style.paintOrder = "stroke fill";
+                } else if (background !== "sharedPanel") {
+                    // Inline boxes are cloned for each visual line when the browser wraps the text.
+                    text.style.cssText = "background:rgba(16,16,16,.76);border-radius:.24em;padding:.03em .30em;-webkit-box-decoration-break:clone;box-decoration-break:clone";
+                    text.style.color = color;
+                }
+                line.append(text);
+                panel.append(line);
+            }
             parent.append(panel); previousTime=-1;
         }
         const time = Math.round(video.currentTime*1000);
@@ -165,7 +184,7 @@
         if (time === previousTime) return;
         previousTime = time;
         const top=current(rows[0], time), bottom=current(rows[1], time);
-        panel.children[0].textContent=top; panel.children[1].textContent=bottom;
+        panel.children[0].children[0].textContent=top; panel.children[1].children[0].textContent=bottom;
         panel.hidden=!(top && bottom);
     }
     // Read only the caption responses the official player itself requested. Its

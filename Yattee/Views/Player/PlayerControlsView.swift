@@ -816,12 +816,33 @@ struct PlayerControlsView: View {
     // MARK: - Top Bar
 
     private var topBar: some View {
-        ControlsSectionRenderer(
-            section: activeLayout.topSection,
-            actions: controlsActions,
-            globalSettings: activeLayout.globalSettings,
-            controlsVisible: shouldShowControls
-        )
+        HStack(spacing: 4) {
+            ControlsSectionRenderer(
+                section: activeLayout.topSection,
+                actions: controlsActions,
+                globalSettings: activeLayout.globalSettings,
+                controlsVisible: shouldShowControls
+            )
+            if isIPad, !playerState.isControlsLocked, let video = playerState.currentVideo,
+               let data = appEnvironment?.dataManager {
+                let saved = data.isBookmarked(videoID: video.id.videoID)
+                Button {
+                    if saved {
+                        data.removeBookmark(for: video.id.videoID)
+                    } else {
+                        data.addBookmark(for: video)
+                    }
+                    resetHideTimer()
+                } label: {
+                    Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(saved ? Color.yellow : .white)
+                .accessibilityLabel(saved ? String(localized: "video.context.removeFromBookmarks") : String(localized: "video.context.addToBookmarks"))
+                .accessibilityIdentifier("player.bookmark")
+            }
+        }
     }
 
     // MARK: - Center Controls

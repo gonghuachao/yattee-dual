@@ -7,8 +7,25 @@
 
 import Foundation
 
+enum BilingualSubtitleBackground: String, CaseIterable, Codable, Sendable {
+    case perLine, sharedPanel, outline
+
+    var displayName: String {
+        switch self {
+        case .perLine: String(localized: "captions.background.perLine")
+        case .sharedPanel: String(localized: "captions.background.sharedPanel")
+        case .outline: String(localized: "captions.background.outline")
+        }
+    }
+}
+
 struct DualSubtitlePreferences: Codable, Hashable, Sendable {
     var useSonnet: Bool? // Missing in preferences saved before Sonnet support.
+    var storedBackground: BilingualSubtitleBackground? // Older saved settings have no background choice.
+    var background: BilingualSubtitleBackground {
+        get { storedBackground ?? .perLine }
+        set { storedBackground = newValue }
+    }
     var enabled = true
     var primaryLanguage = "en"
     var secondaryLanguage = "zh-Hans"

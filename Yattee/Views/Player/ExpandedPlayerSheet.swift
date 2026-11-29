@@ -145,7 +145,7 @@ struct ExpandedPlayerSheet: View {
         appEnvironment?.settingsManager.queueAutoPlayCountdown ?? 5
     }
 
-    var nextQueuedVideo: QueuedVideo? { queue.first }
+    var nextQueuedVideo: QueuedVideo? { playerService?.nextAutoplayVideo }
 
     // MARK: - Playback State Helpers
 

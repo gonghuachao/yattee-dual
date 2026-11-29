@@ -108,7 +108,15 @@ final class MPVPiPBridge: NSObject {
     /// Update cached playback state from backend (call periodically)
     func updatePlaybackState(duration: Double, currentTime: Double, isPaused: Bool) {
         _duration.withLock { $0 = duration }
-        _isPaused.withLock { $0 = isPaused }
+        let changed = _isPaused.withLock {
+            let changed = $0 != isPaused
+            $0 = isPaused
+            return changed
+        }
+        if changed {
+            if let timebase { CMTimebaseSetRate(timebase, rate: isPaused ? 0 : 1) }
+            pipController?.invalidatePlaybackState()
+        }
 
         // Update timebase with current playback position
         if let timebase {
@@ -116,6 +124,38 @@ final class MPVPiPBridge: NSObject {
             CMTimebaseSetTime(timebase, time: time)
         }
     }
+
+    #if os(iOS)
+    private var preparesAutomaticPiP = false
+
+    func setAutomaticPiPEnabled(_ enabled: Bool) {
+        preparesAutomaticPiP = enabled
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+        if !isPiPActive { sampleBufferLayer.isHidden = !enabled }
+    }
+
+    /// Keep AVKit's source in the visible inline player's hierarchy while
+    /// the actual video renderer sits above it.
+    func attachInlineSource(to host: UIView) {
+        containerView = host
+        if sampleBufferLayer.superlayer !== host.layer {
+            host.layer.insertSublayer(sampleBufferLayer, at: 0)
+        }
+        if sampleBufferLayer.frame != host.bounds, !host.bounds.isEmpty {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            sampleBufferLayer.frame = host.bounds
+            CATransaction.commit()
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    var automaticSourceIsPrimed: Bool {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline == true
+            && !sampleBufferLayer.isHidden && containerView?.window != nil && lastPixelBuffer != nil
+    }
+    #endif
+    #endif
 
     // MARK: - Setup
 
@@ -162,7 +202,7 @@ final class MPVPiPBridge: NSObject {
 
         // Layer must be in view hierarchy for PiP to work, but can be hidden
         #if os(iOS)
-        containerView.layer.addSublayer(sampleBufferLayer)
+        attachInlineSource(to: containerView)
         #elseif os(macOS)
         // On macOS, add the layer to the container view's layer.
         // The warning about NSHostingController is unavoidable with AVSampleBufferDisplayLayer PiP,
@@ -398,6 +438,8 @@ final class MPVPiPBridge: NSObject {
     func flushBuffer() {
         sampleBufferLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
         frameCount = 0
+        lastPixelBuffer = nil
+        lastPresentationTime = .zero
     }
 
     // MARK: - Frame Enqueueing
@@ -746,8 +788,11 @@ extension MPVPiPBridge: AVPictureInPictureControllerDelegate {
         failedToStartPictureInPictureWithError error: Error
     ) {
         Task { @MainActor in
-            // Hide the layer again since PiP failed
+            #if os(iOS)
+            sampleBufferLayer.isHidden = !preparesAutomaticPiP
+            #else
             sampleBufferLayer.isHidden = true
+            #endif
 
             #if os(macOS)
             // Unhide other sublayers that we hid when trying to start PiP
@@ -807,8 +852,11 @@ extension MPVPiPBridge: AVPictureInPictureControllerDelegate {
             }
             #endif
 
-            // Hide the sample buffer layer when PiP stops
+            #if os(iOS)
+            sampleBufferLayer.isHidden = !preparesAutomaticPiP
+            #else
             sampleBufferLayer.isHidden = true
+            #endif
 
             // Clear cached pixel buffer
             lastPixelBuffer = nil

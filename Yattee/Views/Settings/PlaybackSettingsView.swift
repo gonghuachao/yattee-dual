@@ -290,6 +290,13 @@ private struct BehaviorSection: View {
             )
             #endif
 
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Toggle(String(localized: "settings.playback.automaticPiP"), isOn: $settings.automaticPiPEnabled)
+                    .disabled(!settings.backgroundPlaybackEnabled)
+            }
+            #endif
+
             #if os(tvOS)
             Toggle(
                 String(localized: "settings.playback.tvOSMenuButtonClosesVideo"),

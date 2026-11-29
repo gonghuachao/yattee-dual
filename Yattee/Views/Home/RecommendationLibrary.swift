@@ -73,7 +73,8 @@ struct LaterAndOfflineActions: View {
             try await app.downloadManager.autoEnqueue(video, preferredQuality: quality == .ask ? .hd720p : quality,
                 preferredAudioLanguage: app.settingsManager.preferredAudioLanguage, preferredSubtitlesLanguage: nil,
                 includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true,
-                useSonnet: app.settingsManager.dualSubtitlePreferences.useSonnet == true)
+                useSonnet: app.settingsManager.dualSubtitlePreferences.useSonnet == true,
+                background: app.settingsManager.dualSubtitlePreferences.background)
             if app.downloadManager.downloadedVideoIDs.contains(video.id) {
                 app.toastManager.showSuccess(String(localized: "offline.ready"))
             }

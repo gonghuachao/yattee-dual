@@ -30,27 +30,37 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable {
 final class YouTubeRecommendationStore {
     private static let key = "personalYouTubeHomeRecommendations"
     private static let safariKey = "personalYouTubeHomeFromSafari"
-    private(set) var fromSafari = UserDefaults.standard.bool(forKey: safariKey)
+    private let defaults: UserDefaults
+    private(set) var fromSafari: Bool
     private(set) var revision = 0
-    private(set) var rows = YouTubeRecommendation.decode(UserDefaults.standard.data(forKey: key) ?? Data())
+    var revealAfterImport = false
+    private(set) var rows: [YouTubeRecommendation]
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        fromSafari = defaults.bool(forKey: Self.safariKey)
+        rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data())
+    }
 
     func replace(with data: Data, fromSafari: Bool = false) -> Bool {
         let imported = YouTubeRecommendation.decode(data)
         guard !imported.isEmpty, let encoded = try? JSONEncoder().encode(imported) else { return false }
         revision += 1
         self.fromSafari = fromSafari
-        UserDefaults.standard.set(fromSafari, forKey: Self.safariKey)
+        revealAfterImport = fromSafari
+        defaults.set(fromSafari, forKey: Self.safariKey)
         rows = imported
-        UserDefaults.standard.set(encoded, forKey: Self.key)
+        defaults.set(encoded, forKey: Self.key)
         return true
     }
 
     func clear() {
         revision += 1
         fromSafari = false
-        UserDefaults.standard.removeObject(forKey: Self.safariKey)
+        revealAfterImport = false
+        defaults.removeObject(forKey: Self.safariKey)
         rows = []
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.key)
     }
 }
 

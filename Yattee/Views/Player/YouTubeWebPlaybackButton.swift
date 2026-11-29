@@ -25,7 +25,7 @@ struct YouTubeWebPlaybackButton: View {
         }
         .fullScreenCover(isPresented: $presented) {
             NavigationStack {
-                YouTubeWebPlayback(videoID: videoID) { status = $0 }
+                YouTubeWebPlayback(videoID: videoID, background: environment?.settingsManager.dualSubtitlePreferences.background ?? .perLine) { status = $0 }
                     .safeAreaInset(edge: .bottom) {
                         if let status { Text(status).font(.footnote).padding(8).frame(maxWidth: .infinity).background(.regularMaterial) }
                     }
@@ -41,6 +41,7 @@ struct YouTubeWebPlaybackButton: View {
 
 private struct YouTubeWebPlayback: UIViewRepresentable {
     let videoID: String
+    let background: BilingualSubtitleBackground
 
     let onStatus: (String) -> Void
 
@@ -63,7 +64,8 @@ private struct YouTubeWebPlayback: UIViewRepresentable {
         configuration.userContentController.add(context.coordinator, name: "captionStatus")
         if let file = Bundle.main.url(forResource: "YouTubeWebCaptions", withExtension: "js"),
            let code = try? String(contentsOf: file, encoding: .utf8) {
-            configuration.userContentController.addUserScript(.init(source: code, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            let styled = code.replacingOccurrences(of: "__YATTEE_BACKGROUND__", with: background.rawValue)
+            configuration.userContentController.addUserScript(.init(source: styled, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
         if let url = URL(string: "https://www.youtube.com/watch?v=" + videoID), YouTubeHomeVideo(url) != nil {

@@ -180,13 +180,27 @@ struct TopicRecommendationsView: View {
     }
 
     private func refresh() async {
-        let source = instance
-        let language = locale.identifier
-        await store.refresh(id) { topic in
-            try await TopicRecommendations.load(topic: topic, language: language, search: { query in
-                try await app.contentService.search(query: query, instance: source).videos
-            }, ask: TopicRecommendations.ask)
+        await store.refresh(id, in: app, language: locale.identifier)
+    }
+}
+
+extension TopicRecommendationStore {
+    func refresh(_ id: UUID, in app: AppEnvironment, language: String) async {
+        await refresh(id) { topic in try await Self.load(topic, in: app, language: language) }
+    }
+
+    func refreshHome(in app: AppEnvironment, language: String) async {
+        await refreshHome { topic in
+            guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
+            return try await Self.load(topic, in: app, language: language)
         }
+    }
+
+    private static func load(_ topic: RecommendationTopic, in app: AppEnvironment, language: String) async throws -> [TopicRecommendation] {
+        let source = app.instancesManager.instance(for: .global(provider: ContentSource.youtubeProvider)) ?? TopicRecommendations.publicInstance
+        return try await TopicRecommendations.load(topic: topic, language: language, search: { query in
+            try await app.contentService.search(query: query, instance: source).videos
+        }, ask: TopicRecommendations.ask)
     }
 }
 #endif

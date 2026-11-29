@@ -910,6 +910,7 @@ extension QualitySelectorView {
     var subtitlesSectionContent: some View {
         if let player = appEnvironment?.playerService, player.usesDualSubtitles {
             VStack(alignment: .leading, spacing: 12) {
+                bilingualBackgroundPicker(player)
                 Text("settings.subtitles.dual.primary").font(.headline)
                 primarySubtitleRows
                 Text("settings.subtitles.dual.secondary").font(.headline)
@@ -944,7 +945,19 @@ extension QualitySelectorView {
                 }
             }
         } else {
+            if let player = appEnvironment?.playerService, player.hasLocalBilingualCaption {
+                bilingualBackgroundPicker(player)
+            }
             primarySubtitleRows
+        }
+    }
+
+    @ViewBuilder private func bilingualBackgroundPicker(_ player: PlayerService) -> some View {
+        if let settings = appEnvironment?.settingsManager {
+            BilingualBackgroundPicker(selection: Binding(get: { settings.dualSubtitlePreferences.background }, set: {
+                settings.dualSubtitlePreferences.background = $0
+                player.applyBilingualBackground()
+            }))
         }
     }
 

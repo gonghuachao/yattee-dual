@@ -141,6 +141,22 @@ extension DataManager {
         return Dictionary(entries.map { ($0.videoID, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// Read history only for IDs already present in a local recommendation cache.
+    func watchedYouTubeIDs(among ids: Set<String>) -> Set<String> {
+        var watched = Set<String>()
+        let candidates = Array(ids)
+        for start in stride(from: 0, to: candidates.count, by: 400) {
+            let batch = Array(candidates[start..<min(start + 400, candidates.count)])
+            let query = FetchDescriptor<WatchEntry>(predicate: #Predicate { batch.contains($0.videoID) })
+            if let entries = try? modelContext.fetch(query) {
+                for entry in entries where entry.contentSource == .global(provider: ContentSource.youtubeProvider) {
+                    watched.insert(entry.videoID)
+                }
+            }
+        }
+        return watched
+    }
+
     /// Gets the total count of watch history entries.
     func watchHistoryCount() -> Int {
         let descriptor = FetchDescriptor<WatchEntry>()

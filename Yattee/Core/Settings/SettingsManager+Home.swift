@@ -6,6 +6,9 @@
 //
 
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 extension SettingsManager {
     // MARK: - Home Shortcut Settings
@@ -215,18 +218,26 @@ extension SettingsManager {
         }
     }
 
-    /// Visibility map for home sections. Default is bookmarks and history visible, downloads hidden.
+    var defaultHomeSectionVisibility: [HomeSectionItem: Bool] {
+        var defaults = HomeSectionItem.defaultVisibility
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad { defaults[.continueWatching] = false }
+        #endif
+        return defaults
+    }
+
+    /// Explicit settings always take precedence over the device defaults.
     var homeSectionVisibility: [HomeSectionItem: Bool] {
         get {
             if let cached = _homeSectionVisibility { return cached }
             guard let data = data(for: .homeSectionVisibility),
                   let savedVisibility = try? JSONDecoder().decode([HomeSectionItem: Bool].self, from: data) else {
-                return HomeSectionItem.defaultVisibility
+                return defaultHomeSectionVisibility
             }
 
             // Merge saved visibility with defaults for any new items
             var mergedVisibility = savedVisibility
-            for (item, defaultValue) in HomeSectionItem.defaultVisibility {
+            for (item, defaultValue) in defaultHomeSectionVisibility {
                 if mergedVisibility[item] == nil {
                     mergedVisibility[item] = defaultValue
                 }
@@ -259,6 +270,47 @@ extension SettingsManager {
             _homeSectionItemsLimit = newValue
             set(newValue, for: .homeSectionItemsLimit)
         }
+    }
+
+    /// Older iPad versions saved both maps on dismissal, leaving the History
+    /// section enabled even when its normally-visible shortcut had been hidden.
+    func migrateHiddenHistoryShortcutOnIPad() {
+        #if os(iOS)
+        let key = "iPad.didReconcileHiddenHomeHistory.v1"
+        guard UIDevice.current.userInterfaceIdiom == .pad, !localDefaults.bool(forKey: key) else { return }
+        if let data = data(for: .homeShortcutVisibility),
+           let shortcuts = try? JSONDecoder().decode([HomeShortcutItem: Bool].self, from: data),
+           shortcuts[.history] == false, homeSectionVisibility[.history] == true {
+            homeSectionVisibility[.history] = false
+        }
+        localDefaults.set(true, forKey: key)
+        #endif
+    }
+
+    func setHomeShortcut(_ shortcut: HomeShortcutItem, visible: Bool) {
+        homeShortcutVisibility[shortcut] = visible
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad, !visible {
+            switch shortcut {
+            case .history: homeSectionVisibility[.history] = false
+            case .continueWatching: homeSectionVisibility[.continueWatching] = false
+            default: break
+            }
+        }
+        #endif
+    }
+
+    func setHomeSection(_ section: HomeSectionItem, visible: Bool) {
+        homeSectionVisibility[section] = visible
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad, !visible {
+            switch section {
+            case .history: homeShortcutVisibility[.history] = false
+            case .continueWatching: homeShortcutVisibility[.continueWatching] = false
+            default: break
+            }
+        }
+        #endif
     }
 
     /// Returns visible shortcuts in their configured order.

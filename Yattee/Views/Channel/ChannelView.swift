@@ -29,6 +29,13 @@ struct ChannelView: View {
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
     @State private var isSubscribed = false
+    #if os(iOS)
+    @State private var confirmingYouTubeSubscription = false
+
+    private var youTubeSubscriptionURL: URL? {
+        (channel?.id ?? ChannelID(source: source, channelID: channelID)).youTubeSubscriptionURL
+    }
+    #endif
     /// Which subscription lookup the button state belongs to. A channel change
     /// or a change of who is being read as bumps it, so a reply from the
     /// previous one is dropped instead of answering for the channel on screen.
@@ -207,6 +214,11 @@ struct ChannelView: View {
                 }
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $confirmingYouTubeSubscription) {
+            if let url = youTubeSubscriptionURL { YouTubeSubscriptionConfirmation(url: url).ignoresSafeArea() }
+        }
+        #endif
         .background(showInsetBackground ? viewBackgroundColor : .clear)
         .task {
             await loadChannel()
@@ -1266,6 +1278,14 @@ struct ChannelView: View {
     /// Toolbar menu for subscribe/unsubscribe and notification actions
     private var channelMenu: some View {
         Menu {
+            #if os(iOS)
+            if youTubeSubscriptionURL != nil {
+                Button { confirmingYouTubeSubscription = true } label: {
+                    Label("youtube.subscribe.account", systemImage: "person.badge.plus")
+                }
+                Divider()
+            }
+            #endif
             // Subscribe/Unsubscribe button, naming the account it writes to —
             // the same answer "Subscribe On…" would give for the same target.
             Button {
@@ -1335,7 +1355,14 @@ struct ChannelView: View {
     /// while there is more than one place the write could land. With a single
     /// destination the name answers a question nobody has.
     private var mainSubscribeTitle: String {
-        guard let appEnvironment, SubscriptionDestinations.areOffered(in: appEnvironment) else {
+        guard let appEnvironment else {
+            return String(localized: isSubscribed ? "channel.menu.unsubscribe" : "channel.menu.subscribe")
+        }
+        var nameDestination = SubscriptionDestinations.areOffered(in: appEnvironment)
+        #if os(iOS)
+        nameDestination = nameDestination || youTubeSubscriptionURL != nil
+        #endif
+        guard nameDestination else {
             return String(localized: isSubscribed ? "channel.menu.unsubscribe" : "channel.menu.subscribe")
         }
 

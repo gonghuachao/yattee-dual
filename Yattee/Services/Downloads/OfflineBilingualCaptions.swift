@@ -8,7 +8,7 @@
 import Foundation
 
 enum OfflineBilingualCaptions {
-    static func document(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool) async throws -> String {
+    static func document(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool, background: BilingualSubtitleBackground = .perLine) async throws -> String {
         guard let english = DualSubtitlePreferences.match("en", in: captions) else {
             throw DownloadError.downloadFailed(String(localized: "offline.noEnglish"))
         }
@@ -19,10 +19,10 @@ enum OfflineBilingualCaptions {
         let original = try await read(english)
         if !useSonnet, let chinese = DualSubtitlePreferences.match("zh-Hans", in: captions),
            let subtitle = try? await read(chinese), YouTubeTranslatedCaptions.verified(subtitle, target: "zh-Hans") {
-            return try BilingualSubtitleDocument.render(primary: original, secondary: subtitle)
+            return try BilingualSubtitleDocument.render(primary: original, secondary: subtitle, background: background)
         }
         if !useSonnet, let chinese = try? await YouTubeTranslatedCaptions.fetch(videoID: videoID, source: english, target: "zh-Hans") {
-            return try BilingualSubtitleDocument.render(primary: original, secondary: chinese)
+            return try BilingualSubtitleDocument.render(primary: original, secondary: chinese, background: background)
         }
         try Task.checkCancellation()
         let cues = GoogleSubtitleTranslation.phrases(original)
@@ -31,7 +31,7 @@ enum OfflineBilingualCaptions {
             if useSonnet { return try await SonnetSubtitleTranslation.translate(batch, session: session) }
             return try await GoogleSubtitleTranslation.translate(batch, session: session)
         }
-        return try BilingualSubtitleDocument.render(primary: cues, secondary: translated)
+        return try BilingualSubtitleDocument.render(primary: cues, secondary: translated, background: background)
     }
 
     static func translateBatches(

@@ -362,10 +362,17 @@ final class PlayerState {
         !history.isEmpty
     }
 
-    /// Whether there's a next video in queue.
-    /// Since queue only contains upcoming videos, we just check if it's not empty.
+    #if os(iOS)
+    @ObservationIgnored var hasSavedHomeSuggestion: (() -> Bool)?
+    #endif
+
     var hasNext: Bool {
-        !queue.isEmpty
+        if !queue.isEmpty { return true }
+        #if os(iOS)
+        return hasSavedHomeSuggestion?() == true
+        #else
+        return false
+        #endif
     }
 
     /// Current queue playback mode.

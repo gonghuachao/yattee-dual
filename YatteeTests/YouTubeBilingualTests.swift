@@ -238,6 +238,10 @@ private var runLiveAcceptance: Bool {
 }
 
 @Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
+    @MainActor @Test func seekUpdatesDisplayedVideoWhileAudioContinues() async throws {
+        try await IPadPlaybackRegression.checkSeekAndAutomaticPiP()
+    }
+
     @MainActor @Test func playerOpensFullscreenAndReordersUpNext() async throws {
         try await IPadPlayerAcceptance.checkFullscreenAndQueueDrag()
     }
@@ -293,7 +297,11 @@ private var runLiveAcceptance: Bool {
                 let firstEvents = events.prefix { $0.components(separatedBy: ",")[1...2].elementsEqual(interval) }
                 let english = try #require(firstEvents.first { $0.contains(#"\c&H00FFFF&"#) })
                 let chinese = try #require(firstEvents.first { $0.contains(#"\c&HFFFFFF&"#) })
-                try #require(first.contains(#"\p1\c&H101010&\alpha&H40&"#) && first.contains(" b "))
+                let panels = firstEvents.filter { $0.hasPrefix("Dialogue: 0,") }
+                let textRows = firstEvents.filter { $0.hasPrefix("Dialogue: 1,") }
+                try #require(document.contains("; Yattee bilingual background: perLine\n"))
+                try #require(panels.count == textRows.count && textRows.count >= 2)
+                try #require(panels.allSatisfy { $0.contains(#"\p1\c&H101010&\alpha&H40&"#) && $0.contains(" b ") })
                 let upper = try #require(english.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
                 let lower = try #require(chinese.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
                 try #require(!upper.isEmpty && lower.range(of: #"\p{Han}"#, options: .regularExpression) != nil)

@@ -7,6 +7,9 @@
 
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Yattee
 
 @Suite("Topic recommendations")
@@ -76,7 +79,115 @@ struct TopicRecommendationTests {
         #expect(renamed.refreshedAt == nil)
     }
 
+    @Test func firstVisitNeedsAKeyAndCanOnlyStartOneBoundedFill() async throws {
+        let suite = "TopicHome." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TopicRecommendationStore(defaults: defaults)
+        store.add("Gardening")
+        #expect(!store.shouldStartHomeRefresh(hasKey: false))
+        #expect(store.shouldStartHomeRefresh(hasKey: true))
+        #expect(!store.shouldStartHomeRefresh(hasKey: true))
+        var calls = 0
+        await store.refreshHome { _ in
+            calls += 1
+            let extra = (1...4).map { Video.metadataPlaceholder(for: "topic-\(calls)-\($0)") }
+            return ([first, second] + extra).map { TopicRecommendation(video: $0, reason: "fixture") }
+        }
+        #expect(calls == 5)
+        let reopened = TopicRecommendationStore(defaults: defaults)
+        #expect(!reopened.shouldStartHomeRefresh(hasKey: true))
+        let preview = reopened.homePreviews(excluding: [first.id.videoID])
+        #expect(preview.count == 5)
+        let ids = preview.flatMap { $0.rows.map { $0.video.id.videoID } }
+        #expect(preview.allSatisfy { $0.rows.count == 3 })
+        #expect(Set(ids).count == 15)
+        #expect(!ids.contains(first.id.videoID))
+        #expect(ids.first == second.id.videoID)
+        calls = 0
+        await reopened.refreshHome { _ in calls += 1; throw TopicRecommendationError.missingKey }
+        #expect(calls == 1)
+        #expect(reopened.homeRefreshError != nil)
+    }
+
+    @Test func customizedRecentSectionPersistsAcrossSettingsInstances() throws {
+        let suite = "HomeVisibility." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.setHomeSection(.history, visible: true)
+        settings.setHomeSection(.continueWatching, visible: true)
+        settings.setHomeSection(.history, visible: false)
+        let reopened = SettingsManager(defaults: defaults)
+        #expect(!reopened.visibleSections().contains(.history))
+        #expect(reopened.visibleSections().contains(.continueWatching))
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            #expect(!reopened.visibleShortcuts().contains(.history))
+            reopened.setHomeShortcut(.continueWatching, visible: false)
+            #expect(!SettingsManager(defaults: defaults).visibleSections().contains(.continueWatching))
+        }
+        #endif
+    }
+
     #if os(iOS)
+    @Test func existingHiddenHistoryShortcutSuppressesLegacyShelfOnlyOnce() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let suite = "Home311." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(try JSONEncoder().encode([HomeShortcutItem.history: false]), forKey: "iOS.homeShortcutVisibility")
+        defaults.set(try JSONEncoder().encode([HomeSectionItem.history: true, .continueWatching: true]), forKey: "iOS.homeSectionVisibility")
+        let migrated = SettingsManager(defaults: defaults)
+        #expect(!migrated.visibleSections().contains(.history))
+        #expect(migrated.visibleSections().contains(.continueWatching))
+        migrated.setHomeSection(.history, visible: true)
+        let reopened = SettingsManager(defaults: defaults)
+        #expect(reopened.visibleSections().contains(.history))
+        #expect(!reopened.visibleShortcuts().contains(.history))
+    }
+
+    @Test func genuineFeedFallbackPrefersAnotherTopicAndYieldsToLateQueueItems() throws {
+        let suite = "HomeAutoplay." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let different = YouTubeRecommendation(id: "DemoVideo03", title: "Traditional bread baking")
+        let same = YouTubeRecommendation(id: second.id.videoID, title: second.title)
+        var topic = RecommendationTopic(name: "lighting")
+        topic.results = [first, second].map { TopicRecommendation(video: $0, reason: "fixture") }
+        #expect(SavedHomeAutoplay.choose(from: [same, different], after: first, excluding: [], topics: [topic]) == different)
+        #expect(SavedHomeAutoplay.choose(from: [], after: first, excluding: [], topics: [topic]) == nil)
+        #expect(SavedHomeAutoplay.choose(from: [same, different], after: first, excluding: [same.id, different.id], topics: [topic]) == nil)
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let nav = NavigationCoordinator(defaults: defaults)
+        let feed = try JSONEncoder().encode([different])
+        #expect(nav.youtubeRecommendations.replace(with: feed, fromSafari: true))
+        nav.isPlayerExpanded = true
+        let client = HTTPClient()
+        let service = PlayerService(httpClient: client, contentService: ContentService(httpClient: client),
+                                    dataManager: try DataManager(inMemory: true))
+        service.setNavigationCoordinator(nav)
+        let previousMode = service.state.queueMode
+        defer { service.state.queueMode = previousMode }
+        service.state.queueMode = .normal
+        service.state.setCurrentVideo(first, stream: nil)
+        let settings = SettingsManager(defaults: defaults)
+        settings.queueAutoPlayNext = false
+        service.setSettingsManager(settings)
+        #expect(service.state.hasNext)
+        let preview = service.nextAutoplayVideo
+        #expect(preview?.video.id.videoID == different.id)
+        #expect(service.nextAutoplayVideo?.id == preview?.id)
+        service.backendDidFinishPlaying(MPVBackend())
+        #expect(service.nextAutoplayVideo?.video.id.videoID == different.id)
+        #expect(service.state.queue.isEmpty)
+        service.state.addToQueue(second)
+        #expect(service.nextAutoplayVideo?.video == second)
+        service.state.clearQueue()
+        nav.youtubeRecommendations.clear()
+        #expect(service.nextAutoplayVideo == nil)
+    }
+
     @Test func temporarySourceAndQueueAppendPreserveActivePlayback() throws {
         let suite = "TopicQueueTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

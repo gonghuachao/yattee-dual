@@ -286,11 +286,6 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
             self?.update()
         }
 
-        // Note: We don't set onVideoFrameReady here anymore.
-        // The mpvHasFrameReady flag is now set in draw() when we actually render a frame.
-        // This is more accurate and avoids the issue where the render callback
-        // was consuming the frame-ready flag before canDraw() could check it.
-
         isSetup = true
         Task { @MainActor in
             LoggingService.shared.debug("MPVOpenGLLayer: setup complete", category: .mpv)
@@ -308,7 +303,6 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
 
         // Clear callbacks
         mpvClient?.onRenderUpdate = nil
-        mpvClient?.onVideoFrameReady = nil
         onFirstFrameRendered = nil
 
         Task { @MainActor in

@@ -25,7 +25,7 @@ extension ExpandedPlayerSheet {
                 } else {
                     // Countdown finished, play next
                     stopAutoplayCountdown()
-                    playNextInQueue()
+                    if isAutoPlayEnabled { playNextInQueue() }
                 }
             }
         }

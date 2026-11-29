@@ -337,6 +337,7 @@ private struct DualSubtitleSettingsSection: View {
         SettingsFormSection("settings.subtitles.dual") {
             Toggle("settings.subtitles.dual.enabled", isOn: $manager.dualSubtitlePreferences.enabled)
             if manager.dualSubtitlePreferences.enabled {
+                BilingualBackgroundPicker(selection: $manager.dualSubtitlePreferences.background)
                 languagePicker("settings.subtitles.dual.primary", selection: $manager.dualSubtitlePreferences.primaryLanguage)
                 languagePicker("settings.subtitles.dual.secondary", selection: $manager.dualSubtitlePreferences.secondaryLanguage)
                 Toggle("captions.sonnet.toggle", isOn: Binding(get: { manager.dualSubtitlePreferences.useSonnet == true },
@@ -368,8 +369,11 @@ private struct DualSubtitleSettingsSection: View {
         }
         .onAppear { hasKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account) != nil }
         .onDisappear { draftKey = "" }
-        .onChange(of: manager.dualSubtitlePreferences) { _, _ in
-            appEnvironment?.playerService.applySubtitlePreferences()
+        .onChange(of: manager.dualSubtitlePreferences) { old, new in
+            var old = old
+            old.storedBackground = new.storedBackground
+            if old == new { appEnvironment?.playerService.applyBilingualBackground() }
+            else { appEnvironment?.playerService.applySubtitlePreferences() }
         }
     }
 
@@ -377,6 +381,18 @@ private struct DualSubtitleSettingsSection: View {
         PlatformMenuPicker(String(localized: title), selection: selection) {
             ForEach(Self.languages, id: \.code) { language in
                 Text(language.name).tag(language.code)
+            }
+        }
+    }
+}
+
+struct BilingualBackgroundPicker: View {
+    @Binding var selection: BilingualSubtitleBackground
+
+    var body: some View {
+        PlatformMenuPicker(String(localized: "captions.background.title"), selection: $selection) {
+            ForEach(BilingualSubtitleBackground.allCases, id: \.self) { background in
+                Text(background.displayName).tag(background)
             }
         }
     }

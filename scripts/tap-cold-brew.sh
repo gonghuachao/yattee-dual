@@ -4,6 +4,7 @@ set -eu
 coffee=0
 offline=0
 preview=0
+pip_home=0
 attempt=0
 while true; do
     container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data 2>/dev/null || true)
@@ -29,7 +30,18 @@ while true; do
             jq -c '[.. | objects | .AXLabel? | strings | select(length>0)] | unique' "$RUNNER_TEMP/after-download-tap.json"
         fi
     fi
-    if (( coffee && offline )) && { (( preview )) || test -f "$container/Documents/cold-brew-verified"; }; then exit 0; fi
+    if (( pip_home == 0 )) && test -f "$container/Documents/press-home-for-pip"; then
+        if axe button home --udid "$IPAD_SIMULATOR"; then
+            # SpringBoard now owns the screen. AVKit's system callback, recorded
+            # inside the app, is the evidence that a PiP window actually started.
+            sleep 4
+            xcrun simctl io "$IPAD_SIMULATOR" screenshot "$RUNNER_TEMP/system-pip-home.png" || true
+            xcrun simctl launch "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual
+            touch "$container/Documents/returned-from-pip-home"
+            pip_home=1
+        fi
+    fi
+    if (( coffee && offline && pip_home )) && { (( preview )) || test -f "$container/Documents/cold-brew-verified"; }; then exit 0; fi
     sleep 1
 done
 axe describe-ui --udid "$IPAD_SIMULATOR"

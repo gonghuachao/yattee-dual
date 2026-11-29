@@ -77,9 +77,6 @@ final class MPVRenderView: UIView {
     /// Tracks whether MPV has signaled it has a frame ready to render
     private var mpvHasFrameReady = false
 
-    /// Generation counter to invalidate stale frame callbacks when switching videos
-    private var frameGeneration: UInt = 0
-
     /// Callback when first frame is rendered (called once per load)
     var onFirstFrameRendered: (() -> Void)?
 
@@ -184,6 +181,16 @@ final class MPVRenderView: UIView {
         didSet {
             // The main view wasn't presented to during PiP
             needsRedraw = true
+            if UIApplication.shared.applicationState == .background {
+                if isPiPActive {
+                    startBackgroundPiPRendering()
+                } else {
+                    backgroundRenderTimer?.invalidate()
+                    backgroundRenderTimer = nil
+                    isInBackground = true
+                    displayLink?.isPaused = true
+                }
+            }
             // When PiP ends and view is not in hierarchy, stop the display link
             // (we kept it running for PiP frame capture, now it can be stopped)
             if !isPiPActive && superview == nil && !captureFramesForPiP {
@@ -193,6 +200,8 @@ final class MPVRenderView: UIView {
     }
 
     /// Frame counter for PiP capture throttling (capture every N frames)
+    var preparesAutomaticPiP = false
+    private var lastInlinePiPCapture: CFTimeInterval = 0
     private var pipFrameCounter = 0
 
     /// Capture every N frames for PiP
@@ -387,33 +396,7 @@ final class MPVRenderView: UIView {
         // When entering background with PiP active, use a Timer to drive rendering
         // since iOS throttles display link callbacks during background transition
         if isPiPActive || captureFramesForPiP, isSetup {
-            // Stop any existing timer
-            backgroundRenderTimer?.invalidate()
-
-            // Use a Timer at ~30fps for 1 second to bridge the iOS throttling gap
-            var renderCount = 0
-            backgroundRenderTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] timer in
-                guard let self else {
-                    timer.invalidate()
-                    return
-                }
-
-                renderCount += 1
-
-                // Stop after ~1 second (30 frames)
-                if renderCount > 30 {
-                    timer.invalidate()
-                    self.backgroundRenderTimer = nil
-                    return
-                }
-
-                self.renderQueue.async {
-                    self.performRender()
-                }
-            }
-
-            // Ensure timer fires even in background
-            RunLoop.main.add(backgroundRenderTimer!, forMode: .common)
+            startBackgroundPiPRendering()
             return
         }
 
@@ -437,6 +420,22 @@ final class MPVRenderView: UIView {
         }
     }
 
+    private func startBackgroundPiPRendering() {
+        guard backgroundRenderTimer == nil else { return }
+        isInBackground = false
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.isPiPActive || self.captureFramesForPiP else {
+                    timer.invalidate()
+                    return
+                }
+                self.displayLinkFired()
+            }
+        }
+        backgroundRenderTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     @objc private func appDidBecomeActive() {
         MPVLogging.logAppLifecycle("didBecomeActive", isPiPActive: isPiPActive, isRendering: !isInBackground)
 
@@ -455,7 +454,7 @@ final class MPVRenderView: UIView {
         // Sync MPV's render state before resuming display link
         // This prevents frame timing issues and dropped frames
         MPVLogging.log("appDidBecomeActive: syncing MPV render state")
-        mpvClient?.reportRenderUpdate()
+        needsRedraw = true
 
         displayLink?.isPaused = false
         MPVLogging.logDisplayLink("resumed", isPaused: false, reason: "becomeActive")
@@ -683,17 +682,6 @@ final class MPVRenderView: UIView {
             DispatchQueue.main.async {
                 self?.needsRedraw = true
                 self?.setNeedsDisplay()
-            }
-        }
-
-        // Set up video frame callback (only fires when actual video frame is ready)
-        // Capture generation before async to detect stale callbacks from previous video
-        client.onVideoFrameReady = { [weak self] in
-            guard let self else { return }
-            let capturedGeneration = self.frameGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.frameGeneration == capturedGeneration else { return }
-                self.mpvHasFrameReady = true
             }
         }
 
@@ -950,7 +938,6 @@ final class MPVRenderView: UIView {
 
     /// Reset first frame tracking (call when loading new content)
     func resetFirstFrameTracking() {
-        frameGeneration += 1  // Invalidate any pending callbacks from previous video
         hasRenderedFirstFrame = false
         mpvHasFrameReady = false
         needsRedraw = true
@@ -1063,9 +1050,11 @@ final class MPVRenderView: UIView {
 
         // Set OpenGL context on this thread
         let ctxSet = EAGLContext.setCurrent(eaglContext)
-        if !ctxSet {
+        guard ctxSet else {
             MPVLogging.warn("performRender: EAGLContext.setCurrent FAILED")
+            return
         }
+        if mpvClient.shouldRenderUpdateFrame() { mpvHasFrameReady = true }
 
         // When PiP capture is active, use full-resolution rendering mode:
         // 1. Render to full-res offscreen buffer (for high-quality PiP capture)
@@ -1103,6 +1092,13 @@ final class MPVRenderView: UIView {
         }
 
         let tRenderEnd = CACurrentMediaTime()
+        // The system needs an actual sample before the first Home gesture.
+        // Capture the inline drawable before presenting releases its contents.
+        if preparesAutomaticPiP, !captureFramesForPiP, mpvHasFrameReady,
+           !isInBackground, tRenderEnd - lastInlinePiPCapture >= 1 {
+            lastInlinePiPCapture = tRenderEnd
+            captureFrameForPiP()
+        }
 
         // Present the renderbuffer (skip when PiP is active - main view is hidden anyway).
         // Re-checked here: the app can enter the background while mpv renders.
@@ -1412,7 +1408,7 @@ final class MPVRenderView: UIView {
         let sourceHeight: GLint
         let needsLetterboxCrop: Bool
 
-        if isFullResRenderingActive {
+        if captureFramesForPiP && isFullResRenderingActive {
             // Use full-resolution framebuffer (rendered at exact video dimensions, no letterbox)
             sourceFramebuffer = fullResFramebuffer
             sourceWidth = fullResWidth

@@ -52,7 +52,7 @@ extension SettingsManager {
             return false
         }
         
-        let defaults = HomeSectionItem.defaultVisibility
+        let defaults = defaultHomeSectionVisibility
         
         // Check if any value differs from the default
         for (item, isVisible) in visibility {

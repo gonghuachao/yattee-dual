@@ -91,7 +91,7 @@ struct HomeSettingsView: View {
             loadSettings()
         }
         .onDisappear {
-            saveSettings()
+            saveSettingsIfLoaded()
         }
     }
 
@@ -317,14 +317,24 @@ struct HomeSettingsView: View {
     private func shortcutBinding(for card: HomeShortcutItem) -> Binding<Bool> {
         Binding(
             get: { shortcutVisibility[card] ?? true },
-            set: { shortcutVisibility[card] = $0 }
+            set: { value in
+                guard let settingsManager else { return }
+                settingsManager.setHomeShortcut(card, visible: value)
+                shortcutVisibility = settingsManager.homeShortcutVisibility
+                sectionVisibility = settingsManager.homeSectionVisibility
+            }
         )
     }
 
     private func sectionBinding(for section: HomeSectionItem) -> Binding<Bool> {
         Binding(
             get: { sectionVisibility[section] ?? false },
-            set: { sectionVisibility[section] = $0 }
+            set: { value in
+                guard let settingsManager else { return }
+                settingsManager.setHomeSection(section, visible: value)
+                sectionVisibility = settingsManager.homeSectionVisibility
+                shortcutVisibility = settingsManager.homeShortcutVisibility
+            }
         )
     }
 

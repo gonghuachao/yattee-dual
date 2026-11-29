@@ -151,10 +151,6 @@ final class MPVClient: @unchecked Sendable {
     /// (~190ms hitch every 10s on tvOS, build 264 regression).
     private let renderContextLock = NSLock()
 
-    /// Serial queue for render-update callback dispatch. Deliberately separate
-    /// from `mpvQueue` so frame-ready notifications are never delayed behind
-    /// property/command work.
-    private let renderEventQueue = DispatchQueue(label: "stream.yattee.mpv.render-events", qos: .userInteractive)
     private var isDestroyed = false
 
     #if os(macOS)
@@ -186,9 +182,6 @@ final class MPVClient: @unchecked Sendable {
 
     /// Callback for render updates (called when mpv wants to redraw)
     var onRenderUpdate: (() -> Void)?
-
-    /// Callback for when a new video frame is available (not just any redraw)
-    var onVideoFrameReady: (() -> Void)?
 
     // MARK: - Initialization
 
@@ -1824,35 +1817,9 @@ final class MPVClient: @unchecked Sendable {
                     guard let clientPtr else { return }
                     let client = Unmanaged<MPVClient>.fromOpaque(clientPtr).takeUnretainedValue()
 
-                    #if os(macOS)
-                    // On macOS with CAOpenGLLayer, don't call mpv_render_context_update() here!
-                    // That function clears the frame-ready flag after returning it.
-                    // If we call it here, then canDraw() will call it again and get 0.
-                    // Instead, just notify the layer to display - canDraw() will check the flag.
+                    // The renderer consumes the single-use update flag with its
+                    // graphics context current, on the same queue that paints it.
                     client.onRenderUpdate?()
-                    #else
-                    // On iOS/tvOS, check if this update includes an actual video frame.
-                    // This is needed for PiP frame capture which relies on onVideoFrameReady.
-                    // Dispatched on renderEventQueue (NOT mpvQueue) so frame notifications
-                    // are never delayed behind slow property/command work.
-                    client.renderEventQueue.async {
-                        client.renderContextLock.lock()
-                        var hasVideoFrame = false
-                        if let renderCtx = client.renderContext, !client.isDestroyed {
-                            let flags = mpv_render_context_update(renderCtx)
-                            hasVideoFrame = flags & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0
-                        }
-                        client.renderContextLock.unlock()
-
-                        // Always notify for general redraw
-                        client.onRenderUpdate?()
-
-                        // Notify specifically when there's a video frame
-                        if hasVideoFrame {
-                            client.onVideoFrameReady?()
-                        }
-                    }
-                    #endif
                 }, clientPtr)
             }
 
@@ -1868,38 +1835,9 @@ final class MPVClient: @unchecked Sendable {
     /// - Note: This may trigger a priority inversion warning because MPV's internal
     ///   threads run at default QoS. This is unavoidable when using mpv_render_context_render.
     func render(fbo: Int32, width: Int32, height: Int32) {
-        renderContextLock.lock()
-        defer { renderContextLock.unlock() }
-
-        guard let renderContext, !isDestroyed else {
-            // Log when render is skipped to help diagnose black screen issues
-            MPVLogging.warn("render: skipped",
-                details: "ctx:\(renderContext != nil) destroyed:\(isDestroyed)")
-            return
-        }
-
-        // GL_RGBA8 = 0x8058
-        var fboData = mpv_opengl_fbo(
-            fbo: fbo,
-            w: width,
-            h: height,
-            internal_format: 0x8058
-        )
-
-        var flipY: Int32 = 1
-
-        withUnsafeMutablePointer(to: &fboData) { fboPtr in
-            withUnsafeMutablePointer(to: &flipY) { flipPtr in
-                var params: [mpv_render_param] = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: fboPtr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: flipPtr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
-                ]
-                _ = params.withUnsafeMutableBufferPointer { paramsPtr in
-                    mpv_render_context_render(renderContext, paramsPtr.baseAddress)
-                }
-            }
-        }
+        // The display link paces this render; never hold the render lock
+        // waiting for an obsolete target timestamp across a seek.
+        renderWithDepth(fbo: fbo, width: width, height: height, depth: 8)
     }
 
     /// Create a render context for software rendering (CPU-based, for simulator).
@@ -1944,31 +1882,15 @@ final class MPVClient: @unchecked Sendable {
             MPVLogging.log("createSoftwareRenderContext: success")
 
             // Set up render update callback
-            // Software rendering is only used on iOS/tvOS simulator, so use the full callback
+            // renderSoftware consumes the update flag on the display tick.
+            // Reading it here too can leave the displayed image frozen while
+            // the audio and mpv playback clock continue advancing.
             if let ctx = renderContext {
                 let clientPtr = Unmanaged.passUnretained(self).toOpaque()
-                mpv_render_context_set_update_callback(ctx, { clientPtr in
-                    guard let clientPtr else { return }
-                    let client = Unmanaged<MPVClient>.fromOpaque(clientPtr).takeUnretainedValue()
-
-                    // Check if this update includes an actual video frame
-                    client.renderEventQueue.async {
-                        client.renderContextLock.lock()
-                        var hasVideoFrame = false
-                        if let renderCtx = client.renderContext, !client.isDestroyed {
-                            let flags = mpv_render_context_update(renderCtx)
-                            hasVideoFrame = flags & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0
-                        }
-                        client.renderContextLock.unlock()
-
-                        // Always notify for general redraw
-                        client.onRenderUpdate?()
-
-                        // Notify specifically when there's a video frame
-                        if hasVideoFrame {
-                            client.onVideoFrameReady?()
-                        }
-                    }
+                mpv_render_context_set_update_callback(ctx, { pointer in
+                    guard let pointer else { return }
+                    let client = Unmanaged<MPVClient>.fromOpaque(pointer).takeUnretainedValue()
+                    client.onRenderUpdate?()
                 }, clientPtr)
             }
 
@@ -2041,23 +1963,6 @@ final class MPVClient: @unchecked Sendable {
 
             return true
         }()
-    }
-
-    /// Report that the next frame should be rendered.
-    func reportRenderUpdate() {
-        renderEventQueue.async { [weak self] in
-            guard let self else { return }
-            self.renderContextLock.lock()
-            var hasFrame = false
-            if let renderContext = self.renderContext, !self.isDestroyed {
-                let flags = mpv_render_context_update(renderContext)
-                hasFrame = flags & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0
-            }
-            self.renderContextLock.unlock()
-            if hasFrame {
-                self.onRenderUpdate?()
-            }
-        }
     }
 
     /// Destroy the render context.

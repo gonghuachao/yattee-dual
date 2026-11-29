@@ -26,6 +26,7 @@ enum SettingsKey: String, CaseIterable {
     case preferredQuality
     case cellularQuality
     case autoplay
+    case automaticPiP
     case backgroundPlayback
     case preferredAudioLanguage
     case preferredSubtitlesLanguage

@@ -347,20 +347,9 @@ final class MPVBackend: PlayerBackend {
 
         #if os(iOS)
         // Set up window callback for PiP setup (view needs to be in window for PiP)
-        view.onDidMoveToWindow = { [weak self] containerView in
-            guard let self, !self.isPiPSetUp, self.pipPlayerState != nil else { return }
-            // Store container reference for updating layer frame after layout
-            self.pipContainerView = containerView
-            // Complete PiP setup now that view is in a window
-            self.setupPiP(in: containerView)
-            self.isPiPSetUp = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                // Update sampleBufferLayer frame now that container has been laid out
-                if let containerView = self?.pipContainerView, containerView.bounds.size != .zero {
-                    self?.pipBridge?.updateLayerFrame(containerView.bounds)
-                }
-                self?.pipPlayerState?.isPiPPossible = self?.isPiPPossible ?? false
-            }
+        view.onDidMoveToWindow = { [weak self] view in
+            guard let self, let host = view.superview else { return }
+            self.setupPiPIfNeeded(in: host, playerState: self.pipPlayerState)
         }
         #endif
 
@@ -405,7 +394,6 @@ final class MPVBackend: PlayerBackend {
         // Clear MPV client callbacks before destroying - these reference the render view
         // which will be deallocated
         mpvClient?.onRenderUpdate = nil
-        mpvClient?.onVideoFrameReady = nil
         #endif
 
         // Remove player view from its superview to prevent orphaned views
@@ -452,6 +440,9 @@ final class MPVBackend: PlayerBackend {
         currentStream = stream
         retryCount = 0
         loadedStreamHasVideo = !stream.isAudioOnly
+        #if os(iOS)
+        updateAutomaticPiP()
+        #endif
 
         // Reset retry state in UI
         delegate?.backend(self, didUpdateRetryState: 0, maxRetries: maxRetries, isRetrying: false, exhausted: false)
@@ -793,6 +784,9 @@ final class MPVBackend: PlayerBackend {
         bufferedTime = 0
         currentStream = nil
         loadedStreamHasVideo = false
+        #if os(iOS)
+        updateAutomaticPiP()
+        #endif
         resetHwdecFallbackTracking()
         #if os(tvOS)
         videoGamma = ""
@@ -844,6 +838,9 @@ final class MPVBackend: PlayerBackend {
 
         // Use async seek to avoid blocking the main thread
         // Seek completion is tracked via MPV's "seeking" property observation
+        #if os(iOS)
+        pipBridge?.flushBuffer()
+        #endif
         mpvClient?.seekAsync(to: time)
         currentTime = time
         delegate?.backend(self, didUpdateTime: time)
@@ -1163,39 +1160,42 @@ final class MPVBackend: PlayerBackend {
     // MARK: - Picture-in-Picture (iOS)
 
     #if os(iOS)
+    var allowsAutomaticPiP = false {
+        didSet {
+            if oldValue != allowsAutomaticPiP { updateAutomaticPiP() }
+        }
+    }
+
+    private func updateAutomaticPiP() {
+        let enabled = allowsAutomaticPiP && loadedStreamHasVideo
+        pipBridge?.setAutomaticPiPEnabled(enabled)
+        _playerView?.preparesAutomaticPiP = enabled
+    }
+
+    #if targetEnvironment(simulator)
+    var automaticPiPSourceIsPrimed: Bool { pipBridge?.automaticSourceIsPrimed == true }
+    private(set) var systemPiPStarts = 0
+    #endif
+
     /// Tracks whether PiP has been set up
     private var isPiPSetUp = false
 
     /// Reference to the player state for updating isPiPPossible
     private weak var pipPlayerState: PlayerState?
 
-    /// Reference to the container view for updating PiP layer frame after layout
-    private weak var pipContainerView: UIView?
-
     /// Set up PiP if not already set up.
     /// Called from the representable when the view is updated.
     func setupPiPIfNeeded(in containerView: UIView, playerState: PlayerState?) {
-        // Always store playerState so we have it when onDidMoveToWindow fires
-        pipPlayerState = playerState
-
-        // Only proceed with actual setup if not already done and view is in window
-        guard !isPiPSetUp, containerView.window != nil else { return }
-
-        // Store container reference for updating layer frame after layout
-        pipContainerView = containerView
-
+        if let playerState { pipPlayerState = playerState }
+        guard containerView === _playerView?.superview, containerView.window != nil else { return }
+        if isPiPSetUp {
+            pipBridge?.attachInlineSource(to: containerView)
+            return
+        }
         setupPiP(in: containerView)
         isPiPSetUp = true
-
-        // Update player state after a short delay to let PiP controller initialize
-        // and container to be laid out with proper bounds
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            // Update sampleBufferLayer frame now that container has been laid out
-            if let containerView = self?.pipContainerView, containerView.bounds.size != .zero {
-                self?.pipBridge?.updateLayerFrame(containerView.bounds)
-            }
-            playerState?.isPiPPossible = self?.isPiPPossible ?? false
-        }
+        updateAutomaticPiP()
+        pipBridge?.notifyPiPPossibleState()
     }
 
     /// Set up PiP with the given container view.
@@ -1212,6 +1212,7 @@ final class MPVBackend: PlayerBackend {
         // Set up the bridge with this backend and the container
         pipBridge.setup(backend: self, in: containerView)
 
+        pipBridge.onPiPPossibleChanged = { [weak self] possible in self?.pipPlayerState?.isPiPPossible = possible }
         // Use the restore callback set by PlayerService
         pipBridge.onRestoreUserInterface = { [weak self] in
             await self?.onRestoreFromPiP?()
@@ -1223,6 +1224,9 @@ final class MPVBackend: PlayerBackend {
             // Also update player state
             self?.pipPlayerState?.pipState = isActive ? .active : .inactive
             if isActive {
+                #if targetEnvironment(simulator)
+                self?.systemPiPStarts += 1
+                #endif
                 // Notify that PiP started (to collapse player sheet)
                 self?.onPiPDidStart?()
             } else {
@@ -1680,6 +1684,9 @@ extension MPVBackend: MPVClientDelegate {
             if let paused = value as? Bool {
                 LoggingService.shared.debug("MPV: pause = \(paused), isReady = \(isReady), hasReachedEOF = \(hasReachedEOF)", category: .mpv)
                 isPlaying = !paused
+                #if os(iOS)
+                pipBridge?.updatePlaybackState(duration: duration, currentTime: currentTime, isPaused: paused)
+                #endif
                 #if !os(macOS) && !targetEnvironment(simulator)
                 renderView?.isPlaybackPaused = paused
                 #endif

@@ -94,6 +94,10 @@ struct VideoStatsRow: View {
 struct VideoChannelRow: View {
     @Environment(\.appEnvironment) private var appEnvironment
 
+    #if os(iOS)
+    @State private var confirmingYouTubeSubscription = false
+    #endif
+
     let author: Author
     let source: ContentSource
     let yatteeServerURL: URL?
@@ -124,6 +128,20 @@ struct VideoChannelRow: View {
 
             Spacer()
 
+            #if os(iOS)
+            if let url = ChannelID(source: source, channelID: author.id).youTubeSubscriptionURL {
+                Button {
+                    confirmingYouTubeSubscription = true
+                } label: {
+                    Label("youtube.subscribe.account", systemImage: "person.badge.plus")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("youtube.subscribe.account")
+                .sheet(isPresented: $confirmingYouTubeSubscription) {
+                    YouTubeSubscriptionConfirmation(url: url).ignoresSafeArea()
+                }
+            }
+            #endif
             #if !os(tvOS)
             VideoContextMenuView(
                 video: video,

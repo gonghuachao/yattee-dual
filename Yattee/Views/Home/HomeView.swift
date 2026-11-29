@@ -444,14 +444,26 @@ struct HomeView: View {
         let backgroundStyle: ListBackgroundStyle = listStyle == .inset ? .grouped : .plain
         backgroundStyle.color
             .ignoresSafeArea()
-            .overlay(
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        Spacer().frame(height: 16)
-                        homeContent
+            .overlay {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            Spacer().frame(height: 16)
+                            homeContent
+                        }
                     }
+                    #if os(iOS)
+                    .onChange(of: appEnvironment?.navigationCoordinator.youtubeRecommendations.revealAfterImport, initial: true) { _, reveal in
+                        guard reveal == true, let feed = appEnvironment?.navigationCoordinator.youtubeRecommendations else { return }
+                        Task { @MainActor in
+                            await Task.yield()
+                            proxy.scrollTo("savedYouTubeHome", anchor: .top)
+                            feed.revealAfterImport = false
+                        }
+                    }
+                    #endif
                 }
-            )
+            }
         #endif
     }
 
@@ -460,7 +472,10 @@ struct HomeView: View {
     @ViewBuilder
     private var homeContent: some View {
         #if os(iOS)
-        YouTubeRecommendationShelf()
+        if UIDevice.current.userInterfaceIdiom == .pad, let appEnvironment, !appEnvironment.settingsManager.incognitoModeEnabled {
+            HomeTopicRecommendations(app: appEnvironment)
+        }
+        YouTubeRecommendationShelf().id("savedYouTubeHome")
         #endif
         #if !os(tvOS)
         if hasVisibleShortcuts {
@@ -654,9 +669,7 @@ struct HomeView: View {
     private func hideShortcutButton(for shortcut: HomeShortcutItem) -> some View {
         Button {
             guard let settingsManager else { return }
-            var visibility = settingsManager.homeShortcutVisibility
-            visibility[shortcut] = false
-            settingsManager.homeShortcutVisibility = visibility
+            settingsManager.setHomeShortcut(shortcut, visible: false)
         } label: {
             Label(String(localized: "home.hideShortcut"), systemImage: "eye.slash")
         }

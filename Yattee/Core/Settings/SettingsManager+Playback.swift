@@ -37,6 +37,14 @@ extension SettingsManager {
         }
     }
 
+    var automaticPiPEnabled: Bool {
+        get { _automaticPiPEnabled ?? bool(for: .automaticPiP, default: true) }
+        set {
+            _automaticPiPEnabled = newValue
+            set(newValue, for: .automaticPiP)
+        }
+    }
+
     var backgroundPlaybackEnabled: Bool {
         get {
             if let cached = _backgroundPlaybackEnabled { return cached }

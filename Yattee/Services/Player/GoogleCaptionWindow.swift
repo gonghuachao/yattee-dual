@@ -93,7 +93,7 @@ actor GoogleCaptionWindow {
         }
     }
 
-    func prepare(seconds: Double, bilingual: Bool, publish: @Sendable (String, Range<Double>) async throws -> Void) async throws {
+    func prepare(seconds: Double, bilingual: Bool, background: BilingualSubtitleBackground = .perLine, publish: @Sendable (String, Range<Double>) async throws -> Void) async throws {
         try await load()
         try Task.checkCancellation()
         guard let initial = entry else { throw CancellationError() }
@@ -105,7 +105,7 @@ actor GoogleCaptionWindow {
         let span = start..<end
         func document(_ rows: [Int: String]) throws -> String {
             let chinese = span.compactMap { index in rows[index].map { Cue(start: cues[index].start, end: cues[index].end, text: $0) } }
-            if bilingual { return try BilingualSubtitleDocument.render(primary: Array(cues[span]), secondary: chinese, pairedOnly: true) }
+            if bilingual { return try BilingualSubtitleDocument.render(primary: Array(cues[span]), secondary: chinese, pairedOnly: true, background: background) }
             return YouTubeTimedTranscript(segments: chinese.map {
                 TranscriptSegment(text: $0.text, start: Double($0.start) / 100, duration: Double($0.end - $0.start) / 100, language: "zh-Hans")
             }).vtt()

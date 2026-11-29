@@ -42,7 +42,7 @@ function element() {
     };
 }
 
-async function watchWithTranslation(status, { translatedOnEntry = false, hasChinese = true } = {}) {
+async function watchWithTranslation(status, { translatedOnEntry = false, hasChinese = true, background = "perLine" } = {}) {
     const id = "a_B-c9d8e7F";
     const captionURL = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=en";
     const player = element();
@@ -75,7 +75,7 @@ async function watchWithTranslation(status, { translatedOnEntry = false, hasChin
         window.fetch(track.translationLanguage ? captionURL + "&tlang=zh-Hans" : captionURL);
     };
     let advance;
-    vm.runInNewContext(source("Yattee/Views/Player/YouTubeWebCaptions.js"), {
+    vm.runInNewContext(source("Yattee/Views/Player/YouTubeWebCaptions.js").replace("__YATTEE_BACKGROUND__", background), {
         window, document, URL, Request, XMLHttpRequest: class { open() {} },
         location: new URL("https://www.youtube.com/watch?v=" + id), setInterval: fn => { advance = fn; }
     });
@@ -92,7 +92,8 @@ test("native YouTube track selection supplies the two timed lines", async () => 
     const { player, selections, advance, nativeHiddenOnFirstRequest } = await watchWithTranslation(200);
     assert.equal(nativeHiddenOnFirstRequest, true);
     assert.equal(selections[0].translationLanguage.languageCode, "zh-Hans");
-    const [english, chinese] = player.children.at(-1).children;
+    const [english, chinese] = player.children.at(-1).children.map(line => line.children[0]);
+    assert.match(english.style.cssText, /box-decoration-break:clone/);
     assert.equal(english.textContent, "Hello");
     assert.equal(english.style.color, "#ffff00");
     assert.equal(chinese.textContent, "你好");
@@ -103,6 +104,14 @@ test("native YouTube track selection supplies the two timed lines", async () => 
     player.isSubtitlesOn = () => true;
     advance();
     assert.equal(player.children.at(-1).hidden, false);
+});
+
+test("web playback honors shared and outline backgrounds", async () => {
+    const shared = (await watchWithTranslation(200, { background: "sharedPanel" })).player.children.at(-1);
+    assert.equal(shared.style.background, "rgba(16,16,16,.76)");
+    const outline = (await watchWithTranslation(200, { background: "outline" })).player.children.at(-1);
+    assert.equal(outline.style.background, undefined);
+    assert.match(outline.children[0].children[0].style.webkitTextStroke, /#101010/);
 });
 
 test("English-only playback keeps its native first cue", async () => {
@@ -126,7 +135,7 @@ test("a page that opens with YouTube auto-translate selected obtains the origina
     assert.equal(selections.length, 1);
     assert.equal(selections[0].languageCode, "en");
     assert.equal(selections[0].translationLanguage, undefined);
-    assert.deepEqual(player.children.at(-1).children.map(line => line.textContent), ["Hello", "你好"]);
+    assert.deepEqual(player.children.at(-1).children.map(line => line.children[0].textContent), ["Hello", "你好"]);
 });
 
 test("a declined translation on entry restores the source track", async () => {

@@ -17,15 +17,19 @@ final class NavigationCoordinator {
     /// Shared sheets requested from outside the view tree.
     let presenter = PresentationRouter()
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        #if os(iOS)
+        topicRecommendations = TopicRecommendationStore(defaults: defaults)
+        youtubeRecommendations = YouTubeRecommendationStore(defaults: defaults)
+        #endif
         router.onSelectionChange = { [weak self] _ in
             self?.updateHandoffForCurrentTab()
         }
     }
 
     #if os(iOS)
-    let topicRecommendations = TopicRecommendationStore()
-    let youtubeRecommendations = YouTubeRecommendationStore()
+    let topicRecommendations: TopicRecommendationStore
+    let youtubeRecommendations: YouTubeRecommendationStore
     var personalHomeImportEmpty = false
 
     func openYouTubeRecommendation(_ url: URL, in environment: AppEnvironment, startTime: TimeInterval? = nil) {

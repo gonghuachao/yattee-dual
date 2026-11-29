@@ -282,6 +282,7 @@ final class DownloadManager: NSObject {
         instance: Instance,
         bilingualOffline: Bool = false,
         useSonnet: Bool = false,
+        background: BilingualSubtitleBackground = .perLine,
         suppressStartToast: Bool = false
     ) async throws {
         if bilingualOffline {
@@ -351,7 +352,7 @@ final class DownloadManager: NSObject {
             if videoStream.isVideoOnly && audioStream == nil { throw DownloadError.noStreamAvailable }
             let session = URLSession(configuration: .ephemeral)
             defer { session.finishTasksAndInvalidate() }
-            bilingualDocument = try await OfflineBilingualCaptions.document(captions: captions, session: session, videoID: video.id.videoID, useSonnet: useSonnet)
+            bilingualDocument = try await OfflineBilingualCaptions.document(captions: captions, session: session, videoID: video.id.videoID, useSonnet: useSonnet, background: background)
             caption = nil
             if let index = completedDownloads.firstIndex(where: { $0.videoID == video.id }), let bilingualDocument {
                 var download = completedDownloads[index]

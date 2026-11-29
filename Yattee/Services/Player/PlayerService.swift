@@ -75,6 +75,8 @@ final class PlayerService {
     }
 
     let bilingualPlayback = BilingualCaptionPlayback()
+    @ObservationIgnored private var localCaptionWork: Task<Void, Never>?
+    private var pendingLocalCaption: URL?
 
     private var translationSource: Caption? {
         guard let settingsManager else { return nil }
@@ -238,6 +240,9 @@ final class PlayerService {
 
         // Link now playing service back to player
         nowPlayingService.playerService = self
+        #if os(iOS)
+        state.hasSavedHomeSuggestion = { [weak self] in self?.savedHomeSuggestion != nil }
+        #endif
 
         // Pre-warm backends asynchronously (non-blocking)
         // This starts OpenGL initialization in background immediately at app launch
@@ -329,6 +334,8 @@ final class PlayerService {
         // This load is the playback from here on
         playbackGeneration += 1
         let generation = playbackGeneration
+        localCaptionWork?.cancel()
+        pendingLocalCaption = nil
         bilingualPlayback.reset()
         dualCaptionsReady = false
 
@@ -826,6 +833,8 @@ final class PlayerService {
         state.clearHistory()
         availableStreams = []
         originalStreams = []
+        localCaptionWork?.cancel()
+        pendingLocalCaption = nil
         bilingualPlayback.reset()
         dualCaptionsReady = false
         secondaryCaption = nil
@@ -939,8 +948,52 @@ final class PlayerService {
         currentBackend?.handleScenePhase(phase, isPiPActive: isPiPActive)
     }
 
+    #if os(iOS)
+    @ObservationIgnored private var homeChoice: (after: VideoID, revision: Int, next: QueuedVideo?)?
+    private var playedFromHome = Set<String>()
+
+    private var savedHomeSuggestion: QueuedVideo? {
+        guard UIDevice.current.userInterfaceIdiom == .pad, state.queueMode == .normal || state.queueMode == .shuffle,
+              settingsManager?.queueEnabled != false, settingsManager?.incognitoModeEnabled != true,
+              let navigationCoordinator, let current = state.currentVideo,
+              current.id.source == .global(provider: ContentSource.youtubeProvider) else { return nil }
+        let feed = navigationCoordinator.youtubeRecommendations
+        guard !feed.rows.isEmpty else { return nil }
+        if let choice = homeChoice, choice.after == current.id, choice.revision == feed.revision { return choice.next }
+        let candidates = Set(feed.rows.map(\.id))
+        let excluded = dataManager.watchedYouTubeIDs(among: candidates).union(playedFromHome)
+        let card = SavedHomeAutoplay.choose(from: feed.rows.shuffled(), after: current,
+                                            excluding: excluded, topics: navigationCoordinator.topicRecommendations.topics)
+        let next = card.map { QueuedVideo(video: $0.video) }
+        homeChoice = (current.id, feed.revision, next)
+        return next
+    }
+    #endif
+
+    /// Manual items also win if they arrive during the automatic countdown.
+    var nextAutoplayVideo: QueuedVideo? {
+        if let queued = state.queue.first { return queued }
+        #if os(iOS)
+        return savedHomeSuggestion
+        #else
+        return nil
+        #endif
+    }
+
     /// Plays the next video in queue, respecting the current queue mode.
     func playNext() async {
+        #if os(iOS)
+        if state.queue.isEmpty, let next = nextAutoplayVideo {
+            homeChoice = nil
+            if let feed = navigationCoordinator?.youtubeRecommendations { playedFromHome.formIntersection(feed.rows.map(\.id)) }
+            playedFromHome.insert(next.video.id.videoID)
+            instancesManager?.prepareTopicPlayback(for: next.video)
+            pause(saveProgress: state.playbackState != .ended)
+            pushCurrentToHistoryIfNeeded()
+            await playQueuedVideo(next)
+            return
+        }
+        #endif
         // Pause without saving progress if video ended - 100% was already saved in backendDidFinishPlaying
         pause(saveProgress: state.playbackState != .ended)
 
@@ -1538,6 +1591,8 @@ final class PlayerService {
     /// Only works with MPV backend.
     /// - Parameter caption: The caption to load, or nil to disable subtitles
     func loadCaption(_ caption: Caption?) {
+        localCaptionWork?.cancel()
+        pendingLocalCaption = nil
         guard let mpvBackend = currentBackend as? MPVBackend else {
             LoggingService.shared.debug("Cannot load caption: not using MPV backend", category: .player)
             return
@@ -1597,6 +1652,26 @@ final class PlayerService {
         }
     }
 
+    func applyBilingualBackground() {
+        if usesDualSubtitles {
+            applyCurrentSubtitlePair()
+        } else if let url = pendingLocalCaption ?? currentCaption?.url, isManagedBilingualCaption(url) {
+            loadLocalCaption(url: url)
+        }
+    }
+
+    var hasLocalBilingualCaption: Bool {
+        guard let url = pendingLocalCaption ?? currentCaption?.url else { return false }
+        return isManagedBilingualCaption(url)
+    }
+
+    private func isManagedBilingualCaption(_ url: URL) -> Bool {
+        guard url.isFileURL, let currentDownload, let downloadManager,
+              currentDownload.localCaptionPath == currentDownload.id.uuidString + "_en-zh.ass" else { return false }
+        return url.standardizedFileURL == downloadManager.downloadsDirectory()
+            .appendingPathComponent(currentDownload.id.uuidString + "_en-zh.ass").standardizedFileURL
+    }
+
     func selectSecondaryCaption(_ caption: Caption?) {
         guard usesDualSubtitles, caption.map(secondaryCaptionOptions.contains) ?? true else { return }
         automaticallySelectedSecondary = false
@@ -1613,7 +1688,8 @@ final class PlayerService {
                 DualSubtitlePreferences.languageKey(source.languageCode) == "en" && DualSubtitlePreferences.languageKey(secondaryCaption.languageCode) == "zh-Hans"
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source, hasGoogleFallback: hasFallback)
         } else { request = nil }
-        bilingualPlayback.update(request, position: position ?? state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false, onFailure: { [weak self] message in
+        bilingualPlayback.update(request, position: position ?? state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false,
+                                 background: settingsManager?.dualSubtitlePreferences.background ?? .perLine, onFailure: { [weak self] message in
             guard let self else { return }
             if automaticallySelectedSecondary, secondaryCaption?.url.host == "secondary",
                let fallback = secondaryCaptionOptions.first(where: { $0.isGoogleTranslation }) {
@@ -1645,6 +1721,8 @@ final class PlayerService {
     /// Selects an embedded subtitle track by mpv track id (nil = off).
     /// Only works with MPV backend.
     func selectEmbeddedSubtitleTrack(_ trackID: Int?) {
+        localCaptionWork?.cancel()
+        pendingLocalCaption = nil
         guard let mpvBackend = currentBackend as? MPVBackend else { return }
 
         desiredEmbeddedSubtitleTrackID = trackID
@@ -1716,7 +1794,20 @@ final class PlayerService {
             url: url
         )
 
-        loadCaption(caption)
+        guard isManagedBilingualCaption(url) else { loadCaption(caption); return }
+        let background = settingsManager?.dualSubtitlePreferences.background ?? .perLine
+        let generation = playbackGeneration
+        localCaptionWork?.cancel()
+        pendingLocalCaption = url
+        localCaptionWork = Task {
+            let replacement = await Task.detached {
+                guard let input = try? String(contentsOf: url, encoding: .utf8) else { return nil as String? }
+                return BilingualSubtitleDocument.restyled(input, background: background)
+            }.value
+            guard !Task.isCancelled, playbackGeneration == generation else { return }
+            if let replacement { try? replacement.write(to: url, atomically: true, encoding: .utf8) }
+            loadCaption(caption)
+        }
     }
 
     /// Loads a user-picked external subtitle file (iOS document picker / macOS open panel).
@@ -3377,7 +3468,7 @@ extension PlayerService: PlayerBackendDelegate {
         // Auto-play immediately if player is not visible (no point showing countdown)
         // UI (ExpandedPlayerSheet) will handle countdown when player is visible
         let autoPlayEnabled = settingsManager?.queueAutoPlayNext ?? true
-        let hasNextInQueue = !state.queue.isEmpty
+        let hasNextInQueue = nextAutoplayVideo != nil
 
         if autoPlayEnabled && hasNextInQueue {
             let isSheetCollapsed = navigationCoordinator?.isPlayerExpanded != true
@@ -3385,7 +3476,10 @@ extension PlayerService: PlayerBackendDelegate {
             let isPiPActive = state.pipState == .active
 
             if isSheetCollapsed || isInBackground || isPiPActive {
+                let finishedVideoID = state.currentVideo?.id
                 Task {
+                    guard state.playbackState == .ended, state.currentVideo?.id == finishedVideoID,
+                          settingsManager?.queueAutoPlayNext != false else { return }
                     await playNext()
                 }
             } else {

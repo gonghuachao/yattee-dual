@@ -40,6 +40,9 @@ final class TopicRecommendationStore {
     private static let key = "youtube.recommendationTopics.v1"
     private let defaults: UserDefaults
     private(set) var topics: [RecommendationTopic]
+    private var attemptedAutomaticHomeRefresh = false
+    private(set) var refreshingHome = false
+    private(set) var homeRefreshError: String?
     private(set) var pending: [UUID: UUID] = [:]
     private(set) var errors: [UUID: String] = [:]
 
@@ -54,6 +57,19 @@ final class TopicRecommendationStore {
                 String(localized: "topics.maker"), String(localized: "topics.travel"),
                 String(localized: "topics.photography")
             ].map { RecommendationTopic(name: $0) }
+        }
+    }
+
+    /// Keep the ranking within each topic while avoiding repeated cards across the Home page.
+    func homePreviews(excluding watched: Set<String>) -> [(topic: RecommendationTopic, rows: [TopicRecommendation])] {
+        var shown = watched
+        return topics.compactMap { topic in
+            var rows: [TopicRecommendation] = []
+            for row in topic.results where shown.insert(row.video.id.videoID).inserted {
+                rows.append(row)
+                if rows.count == 3 { break }
+            }
+            return rows.isEmpty ? nil : (topic, rows)
         }
     }
 
@@ -93,8 +109,9 @@ final class TopicRecommendationStore {
         save()
     }
 
-    func refresh(_ id: UUID, load: (RecommendationTopic) async throws -> [TopicRecommendation]) async {
-        guard pending[id] == nil, let topic = topics.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func refresh(_ id: UUID, load: (RecommendationTopic) async throws -> [TopicRecommendation]) async -> TopicRecommendationError? {
+        guard pending[id] == nil, let topic = topics.first(where: { $0.id == id }) else { return nil }
         let request = UUID()
         pending[id] = request
         errors[id] = nil
@@ -102,15 +119,41 @@ final class TopicRecommendationStore {
         do {
             let results = try await load(topic)
             try Task.checkCancellation()
-            guard pending[id] == request, let i = topics.firstIndex(where: { $0.id == id }) else { return }
+            guard pending[id] == request, let i = topics.firstIndex(where: { $0.id == id }) else { return nil }
             guard !results.isEmpty else { throw TopicRecommendationError.noCandidates }
             topics[i].results = results
             topics[i].refreshedAt = Date()
             topics[i].rankedBy = topic.model
             save()
         } catch {
-            if pending[id] == request, !Task.isCancelled {
-                errors[id] = (error as? TopicRecommendationError ?? .searchFailed).localizedDescription
+            guard pending[id] == request, !Task.isCancelled, !(error is CancellationError) else { return nil }
+            let failure = error as? TopicRecommendationError ?? .searchFailed
+            errors[id] = failure.localizedDescription
+            return failure
+        }
+        return nil
+    }
+
+    func shouldStartHomeRefresh(hasKey: Bool) -> Bool {
+        guard hasKey, !attemptedAutomaticHomeRefresh, !refreshingHome,
+              !topics.isEmpty, topics.allSatisfy({ $0.results.isEmpty }) else { return false }
+        attemptedAutomaticHomeRefresh = true
+        return true
+    }
+
+    func refreshHome(load: (RecommendationTopic) async throws -> [TopicRecommendation]) async {
+        guard !refreshingHome else { return }
+        refreshingHome = true
+        homeRefreshError = nil
+        defer { refreshingHome = false }
+        let oldest = topics.filter { pending[$0.id] == nil }.sorted {
+            ($0.refreshedAt ?? .distantPast) < ($1.refreshedAt ?? .distantPast)
+        }
+        for topic in oldest.prefix(5) {
+            guard !Task.isCancelled else { break }
+            if let failure = await refresh(topic.id, load: load) {
+                homeRefreshError = topic.name + " · " + failure.localizedDescription
+                if failure == .missingKey || failure == .serviceUnavailable { break }
             }
         }
     }

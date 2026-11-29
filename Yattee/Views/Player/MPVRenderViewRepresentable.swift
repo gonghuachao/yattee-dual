@@ -13,6 +13,7 @@ import UIKit
 /// UIViewRepresentable wrapper for MPVRenderView on iOS/tvOS.
 /// Uses a container view to properly swap the player view when backend changes.
 struct MPVRenderViewRepresentable: UIViewRepresentable {
+    @Environment(\.appEnvironment) private var appEnvironment
     let backend: MPVBackend
 
     /// Optional player state to update PiP availability
@@ -53,6 +54,9 @@ struct MPVRenderViewRepresentable: UIViewRepresentable {
         #if os(iOS)
         // Set up PiP - backend handles window availability check internally
         // and will complete setup via onDidMoveToWindow if needed
+        let settings = appEnvironment?.settingsManager
+        backend.allowsAutomaticPiP = UIDevice.current.userInterfaceIdiom == .pad
+            && settings?.automaticPiPEnabled == true && settings?.backgroundPlaybackEnabled == true
         backend.setupPiPIfNeeded(in: uiView, playerState: playerState)
         #endif
     }
@@ -125,6 +129,11 @@ private class MPVContainerView: UIView {
             pendingPlayerView = nil
             setPlayerView(playerView, force: true)
         }
+        #if os(iOS)
+        if currentPlayerView?.superview === self {
+            backend?.setupPiPIfNeeded(in: self, playerState: nil)
+        }
+        #endif
     }
 
     /// - Parameter force: adopt now even while this container is still unsized.

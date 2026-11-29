@@ -1,6 +1,106 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "youtube.subscribe.account": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscribe on YouTube"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 YouTube 订阅"
+          }
+        }
+      }
+    },
+    "settings.playback.automaticPiP": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Picture in Picture automatically"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动进入画中画"
+          }
+        }
+      }
+    },
+    "topics.home.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI picks by topic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 分类精选"
+          }
+        }
+      }
+    },
+    "topics.home.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find unwatched videos for your topics with Claude."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用 Claude 为你的主题查找还没看过的视频。"
+          }
+        }
+      }
+    },
+    "topics.home.refresh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh up to five topics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新最多五个主题"
+          }
+        }
+      }
+    },
+    "topics.home.emptyFiltered": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ve watched the available picks. Refresh for more."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些精选你已经看过了，可以刷新获取更多推荐。"
+          }
+        }
+      }
+    },
+    "captions.background.title" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bilingual subtitle background"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "双语字幕背景"}}}},
+    "captions.background.perLine" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fit each line (recommended)"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "逐行贴合（推荐）"}}}},
+    "captions.background.sharedPanel" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Shared rounded box"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "共用圆角底框"}}}},
+    "captions.background.outline" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Minimal outline"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "细描边"}}}},
     "topics.title" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Topic recommendations"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "主题推荐"}}}},
     "topics.fitness" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fitness"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "健身"}}}},
     "topics.startups" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Entrepreneurship"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "创业"}}}},

@@ -20,6 +20,8 @@ final class BilingualCaptionPlayback {
     private let cache: GoogleCaptionCache
     init(cache: GoogleCaptionCache = .shared) { self.cache = cache }
 
+    @ObservationIgnored private var background = BilingualSubtitleBackground.perLine
+    @ObservationIgnored private var restyling: Task<Void, Never>?
     @ObservationIgnored private var selection: Selection?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var google: GoogleCaptionWindow?
@@ -35,6 +37,8 @@ final class BilingualCaptionPlayback {
     private(set) var message: String?
 
     func reset() {
+        restyling?.cancel()
+        restyling = nil
         work?.cancel()
         work = nil
         if let google { Task { await google.close() } }
@@ -61,8 +65,19 @@ final class BilingualCaptionPlayback {
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
-    func update(_ next: Selection?, position: TimeInterval = 0, cacheAllowed: Bool = true, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
-        guard selection != next || self.cacheAllowed != cacheAllowed else { return }
+    func update(_ next: Selection?, position: TimeInterval = 0, cacheAllowed: Bool = true, background: BilingualSubtitleBackground = .perLine, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
+        let previousBackground = self.background
+        self.background = background
+        guard selection != next || self.cacheAllowed != cacheAllowed else {
+            if previousBackground != background, let next, let file = prepared?.url, file.pathExtension == "ass" {
+                restyling?.cancel()
+                restyling = Task {
+                    guard let content = try? String(contentsOf: file, encoding: .utf8) else { return }
+                    try? await install(content, coverage: covered, ext: "ass", for: next, renderedAs: nil, replacing: file, onChange: onChange)
+                }
+            }
+            return
+        }
         reset()
         guard let next else { return }
         selection = next
@@ -94,8 +109,8 @@ final class BilingualCaptionPlayback {
         if next.secondary.isTranslation { message = String(localized: "captions.youtube.loading") }
         work = Task {
             do {
-                let (content, ext) = try await Self.document(next)
-                try install(content, ext: ext, for: next, onChange: onChange)
+                let (content, ext) = try await Self.document(next, background: background)
+                try await install(content, ext: ext, for: next, renderedAs: background, onChange: onChange)
             } catch {
                 guard !Task.isCancelled, selection == next else { return }
                 failed = true
@@ -123,10 +138,11 @@ final class BilingualCaptionPlayback {
         anchor = seconds
         retryAfter = nil
         work?.cancel()
+        let background = self.background
         work = Task {
             do {
-                try await google.prepare(seconds: seconds, bilingual: selection.primary != nil) { document, covered in
-                    try await self.install(document, coverage: covered, ext: selection.primary == nil ? "vtt" : "ass", for: selection, onChange: change)
+                try await google.prepare(seconds: seconds, bilingual: selection.primary != nil, background: background) { document, covered in
+                    try await self.install(document, coverage: covered, ext: selection.primary == nil ? "vtt" : "ass", for: selection, renderedAs: background, onChange: change)
                 }
             } catch {
                 guard !Task.isCancelled, self.selection == selection else { return }
@@ -141,12 +157,23 @@ final class BilingualCaptionPlayback {
         }
     }
 
-    private func install(_ content: String, coverage: Range<Double>? = nil, ext: String, for pair: Selection, onChange: @MainActor () -> Void) throws {
+    private func install(_ content: String, coverage: Range<Double>? = nil, ext: String, for pair: Selection,
+                         renderedAs: BilingualSubtitleBackground?, replacing: URL? = nil, onChange: @MainActor () -> Void) async throws {
+        var document = content
+        var renderedAs = renderedAs
+        while ext == "ass", renderedAs != background {
+            try Task.checkCancellation()
+            let target = background
+            document = await Task.detached {
+                BilingualSubtitleDocument.restyled(content, background: target) ?? content
+            }.value
+            renderedAs = target
+        }
         try Task.checkCancellation()
-        guard selection == pair else { throw CancellationError() }
+        guard selection == pair, replacing == nil || prepared?.url == replacing else { throw CancellationError() }
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
-        try content.write(to: file, atomically: true, encoding: .utf8)
+        try document.write(to: file, atomically: true, encoding: .utf8)
         failed = false
         covered = coverage
         let previous = prepared
@@ -156,7 +183,7 @@ final class BilingualCaptionPlayback {
         if let previous { try? FileManager.default.removeItem(at: previous.url) }
     }
 
-    private nonisolated static func document(_ pair: Selection) async throws -> (String, String) {
+    private nonisolated static func document(_ pair: Selection, background: BilingualSubtitleBackground) async throws -> (String, String) {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         func secondaryText() async throws -> String {
@@ -183,7 +210,7 @@ final class BilingualCaptionPlayback {
         let translated = try await secondary
         try Task.checkCancellation()
         let content = try BilingualSubtitleDocument.render(primary: BilingualSubtitleDocument.cues(original),
-                                                         secondary: BilingualSubtitleDocument.cues(translated), pairedOnly: true)
+                                                         secondary: BilingualSubtitleDocument.cues(translated), pairedOnly: true, background: background)
         return (content, "ass")
     }
 

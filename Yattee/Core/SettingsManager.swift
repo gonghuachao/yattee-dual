@@ -19,7 +19,7 @@ final class SettingsManager {
     // MARK: - Storage
 
     let ubiquitousStore = NSUbiquitousKeyValueStore.default
-    let localDefaults = UserDefaults.standard
+    let localDefaults: UserDefaults
 
     // MARK: - Backing Storage for @Observable
     // These stored properties trigger observation when modified.
@@ -40,6 +40,7 @@ final class SettingsManager {
     // Playback
     var _preferredQuality: VideoQuality?
     var _cellularQuality: VideoQuality?
+    var _automaticPiPEnabled: Bool?
     var _backgroundPlaybackEnabled: Bool?
     var _preferredAudioLanguage: String?
     var _preferredSubtitlesLanguage: String?
@@ -268,7 +269,8 @@ final class SettingsManager {
         LoggingService.shared.logCloudKit("SettingsManager KVStore change: \(reasonDescription)")
     }
     
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        localDefaults = defaults
         // Listen for external changes from iCloud
         NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
@@ -301,6 +303,7 @@ final class SettingsManager {
         // the initial iCloud refresh so it can seed the prefixed iCloud slot from the
         // current local value before any remote data is read.
         migrateLayoutKeysToPlatformPrefixed()
+        migrateHiddenHistoryShortcutOnIPad()
 
         // Initial sync from iCloud to local storage (async to avoid blocking app launch)
         // This ensures local defaults have the latest iCloud values before any reads.
@@ -443,6 +446,7 @@ final class SettingsManager {
         _showAccountPickers = nil
         _preferredQuality = nil
         _cellularQuality = nil
+        _automaticPiPEnabled = nil
         _backgroundPlaybackEnabled = nil
         _preferredAudioLanguage = nil
         _preferredSubtitlesLanguage = nil
