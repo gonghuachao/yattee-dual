@@ -142,6 +142,15 @@ jobs:
           result=$(cat "$container/Documents/system-pip-home-result")
           echo "System Picture in Picture: $result"
           test "$result" = started
+      - name: Boot a fresh iPad for the independent fullscreen and reorder scenario
+        if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
+        run: |
+          selection=$(xcrun simctl list devices -j | jq -er --arg id "$IPAD_SIMULATOR" '.devices | to_entries[] | .key as $runtime | .value[] | select(.udid == $id) | [.deviceTypeIdentifier, $runtime] | @tsv')
+          IFS=$'\t' read -r device_type runtime <<< "$selection"
+          xcrun simctl shutdown "$IPAD_SIMULATOR"
+          queue_device=$(xcrun simctl create "Yattee queue test" "$device_type" "$runtime")
+          xcrun simctl bootstatus "$queue_device" -b
+          echo "IPAD_SIMULATOR=$queue_device" >> "$GITHUB_ENV"
       - name: Open fullscreen and drag a playing queue row on iPad
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: |

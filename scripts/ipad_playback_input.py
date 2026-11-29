@@ -59,12 +59,12 @@ class SimulatorInput:
             initial = self.read_reply("start")
             if initial.get("ready") is not True or initial.get("udid") != self.sim:
                 raise RuntimeError("AXe did not attach to the requested simulator")
-            # The workflow waits for this handshake before launching XCTest.
-            # Read-only requests don't start AXe's HID broker. The physical Home
-            # press starts it, and serve keeps the connection warm between inputs.
-            self.send("button", "home")
-            if self.mode == "taps":
-                self.send("describe-ui", "--minimal-keys")
+            # Only the PiP suite needs the system-button transport. The other
+            # suites send their first input to controls in the running app.
+            if self.mode == "home":
+                self.send("button", "home")
+            else:
+                self.send("displays")
             self.ready.write_text("ready")
             print(f"Simulator input ready for {self.mode}", flush=True)
             yield
@@ -162,7 +162,7 @@ def download_target(tree, identifier):
 def tap_download(driver, request):
     download_id = request.read_text().strip()
     identifier = "download.play." + download_id
-    driver.send("tap", "--id", identifier, "--wait-timeout", "15")
+    driver.send("tap", "--id", identifier, "--wait-timeout", "15", "--tap-style", "simulator")
     # Only the test host can verify the selected local video, audio and captions.
     # A successful AXe send sometimes lands during the navigation animation.
     deadline = time.monotonic() + 72
@@ -221,7 +221,7 @@ def tap_videos(driver):
     preview = threading.Thread(target=capture_preview, daemon=True)
     preview.start()
     try:
-        driver.send("tap", "--label", "The Cold Brew Recipe You Should Be Making", "--wait-timeout", "15")
+        driver.send("tap", "--label", "The Cold Brew Recipe You Should Be Making", "--wait-timeout", "15", "--tap-style", "simulator")
         tap_download(driver, driver.wait_for("tap-completed-download", 720))
     finally:
         stop.set()
