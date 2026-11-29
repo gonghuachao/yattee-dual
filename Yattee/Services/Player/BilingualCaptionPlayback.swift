@@ -37,7 +37,7 @@ final class BilingualCaptionPlayback {
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
-    func update(_ next: Selection?, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor () -> Void) {
+    func update(_ next: Selection?, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
         guard selection != next else { return }
         reset()
         guard let next else { return }
