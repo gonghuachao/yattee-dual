@@ -19,7 +19,8 @@ evidence.mkdir(exist_ok=True)
 labels = ["Second lecture card", "First coffee card"]
 
 def axe(*args, check=True):
-    return subprocess.run(["axe", *args, "--udid", sim], capture_output=True, text=True, check=check, timeout=20)
+    limit = 55 if args[0] == "describe-ui" else 80
+    return subprocess.run(["axe", *args, "--udid", sim], capture_output=True, text=True, check=check, timeout=limit)
 
 def tree():
     try:
@@ -68,7 +69,7 @@ def visible_text(nodes):
             "x":left*w/px,"y":top*h/py,"width":(right-left)*w/px,"height":(bottom-top)*h/py}})
     return results
 
-def wait_for(options, *, click=False, timeout=70):
+def wait_for(options, *, click=False, timeout=160):
     stop = time.monotonic() + timeout
     while time.monotonic() < stop:
         nodes = tree()
@@ -93,7 +94,18 @@ def capture(name):
     take_screenshot(evidence/(name+".png"))
 
 def open_picker():
-    wait_for(["Share","Share…","Share Menu"], click=True)
+    # The first AX query after Safari loads may time out while WebKit is
+    # publishing the page tree. The selected portrait iPad mini has a fixed
+    # toolbar: its Share button is 120 points from the right edge at y=54.
+    # Prefer the actual button frame when Safari supplies it.
+    share = next((n for n in tree() if n.get("type")=="Button" and n.get("AXLabel")=="Share"),None)
+    if share:
+        tap(share)
+    else:
+        px,py=struct.unpack(">II",(evidence/"01-safari.png").read_bytes()[16:24])
+        if (px,py)!=(1488,2266): raise RuntimeError("Cannot locate Share for this simulator size")
+        axe("tap","-x","624","-y","54")
+    print("Opened Safari share menu",flush=True)
     time.sleep(1)
     for attempt in range(10):
         nodes=tree()
