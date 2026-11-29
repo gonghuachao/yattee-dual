@@ -7,6 +7,7 @@
 
 import Foundation
 import AVFoundation
+import SwiftUI
 
 /// The current state of video playback.
 enum PlaybackState: Equatable, Sendable {
@@ -716,15 +717,11 @@ final class PlayerState {
         )
     }
 
-    /// Moves a queue item from one position to another.
-    func moveQueueItem(from sourceIndex: Int, to destinationIndex: Int) {
-        guard sourceIndex >= 0, sourceIndex < queue.count,
-              destinationIndex >= 0, destinationIndex <= queue.count,
-              sourceIndex != destinationIndex else { return }
-
-        let item = queue.remove(at: sourceIndex)
-        let adjustedDestination = destinationIndex > sourceIndex ? destinationIndex - 1 : destinationIndex
-        queue.insert(item, at: adjustedDestination)
+    /// Reorders upcoming entries without changing the video being played.
+    func moveQueueItems(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard let last = source.last, last < queue.count,
+              (0...queue.count).contains(destination) else { return }
+        queue.move(fromOffsets: source, toOffset: destination)
     }
 
     /// Clears the queue.

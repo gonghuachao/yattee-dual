@@ -34,14 +34,15 @@ test("only the YouTube home page exports recommendation links", () => {
 });
 
 function element() {
+    const classes = new Set();
     return {
         children: [], style: {}, isConnected: true, remove() {},
         append(child) { this.children.push(child); },
-        classList: { add() {}, remove() {}, contains: () => false }
+        classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) }
     };
 }
 
-async function watchWithTranslation(status, { translatedOnEntry = false } = {}) {
+async function watchWithTranslation(status, { translatedOnEntry = false, hasChinese = true } = {}) {
     const id = "a_B-c9d8e7F";
     const captionURL = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=en";
     const player = element();
@@ -67,7 +68,7 @@ async function watchWithTranslation(status, { translatedOnEntry = false } = {}) 
     const selections = [];
     let currentTrack = translatedOnEntry ? { ...english, translationLanguage: { languageCode: "zh-Hans" } } : english;
     player.isSubtitlesOn = () => true;
-    player.getOption = (_, key) => ({ track: currentTrack, tracklist: [english], translationLanguages: [{ languageCode: "zh-Hans" }] })[key];
+    player.getOption = (_, key) => ({ track: currentTrack, tracklist: [english], translationLanguages: hasChinese ? [{ languageCode: "zh-Hans" }] : [] })[key];
     player.setOption = (_, key, track) => {
         selections.push(track);
         currentTrack = track;
@@ -79,25 +80,41 @@ async function watchWithTranslation(status, { translatedOnEntry = false } = {}) 
         location: new URL("https://www.youtube.com/watch?v=" + id), setInterval: fn => { advance = fn; }
     });
     await window.fetch(translatedOnEntry ? captionURL + "&tlang=zh-Hans" : captionURL);
+    const nativeHiddenOnFirstRequest = player.classList.contains("yattee-bilingual-active");
     await tick();
     advance();
     await tick();
     advance();
-    return { player, notices, selections };
+    return { player, notices, selections, advance, nativeHiddenOnFirstRequest };
 }
 
 test("native YouTube track selection supplies the two timed lines", async () => {
-    const { player, selections } = await watchWithTranslation(200);
+    const { player, selections, advance, nativeHiddenOnFirstRequest } = await watchWithTranslation(200);
+    assert.equal(nativeHiddenOnFirstRequest, true);
     assert.equal(selections[0].translationLanguage.languageCode, "zh-Hans");
     const [english, chinese] = player.children.at(-1).children;
     assert.equal(english.textContent, "Hello");
     assert.equal(english.style.color, "#ffff00");
     assert.equal(chinese.textContent, "你好");
     assert.equal(chinese.style.color, "#ffffff");
+    player.isSubtitlesOn = () => false;
+    advance();
+    assert.equal(player.children.at(-1).hidden, true);
+    player.isSubtitlesOn = () => true;
+    advance();
+    assert.equal(player.children.at(-1).hidden, false);
+});
+
+test("English-only playback keeps its native first cue", async () => {
+    const result = await watchWithTranslation(200, { hasChinese: false });
+    assert.equal(result.nativeHiddenOnFirstRequest, false);
+    assert.equal(result.player.classList.contains("yattee-bilingual-active"), false);
+    assert.equal(result.selections.length, 0);
 });
 
 test("a real player refusal restores English without retrying the translation", async () => {
-    const { notices, selections } = await watchWithTranslation(429);
+    const { player, notices, selections } = await watchWithTranslation(429);
+    assert.equal(player.classList.contains("yattee-bilingual-active"), false);
     assert.deepEqual(notices, ["limited"]);
     assert.equal(selections.length, 2);
     assert.equal(selections[1].languageCode, "en");

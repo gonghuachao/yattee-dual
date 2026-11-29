@@ -7,10 +7,21 @@
 
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Yattee
 
 @Suite("Panel Settings Tests")
 struct PanelSettingsTests {
+    private var isIPad: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
     private func roundTrip(_ settings: PanelSettings) throws -> PanelSettings {
         let encoded = try JSONEncoder().encode(settings)
         return try JSONDecoder().decode(PanelSettings.self, from: encoded)
@@ -46,7 +57,7 @@ struct PanelSettingsTests {
         #expect(decoded == settings)
         #expect(decoded.effectiveLayoutMode == .corner)
         #expect(decoded.effectiveDefaultVisibility(for: .landscape) == .remember)
-        #expect(decoded.effectiveDefaultVisibility(for: .portrait) == .visible)
+        #expect(decoded.effectiveDefaultVisibility(for: .portrait) == (isIPad ? .hidden : .visible))
         #expect(decoded.effectiveShowPageBarLabels == false)
         #expect(!decoded.isPageEnabled(.related))
 
@@ -132,7 +143,7 @@ struct PanelSettingsTests {
         #expect(decoded.pages.allSatisfy { $0.isEnabled })
         #expect(decoded.pages.allSatisfy { $0.region == .primary })
         #expect(decoded.effectiveLayoutMode == .stacked)
-        #expect(decoded.effectiveDefaultVisibility(for: .portrait) == .visible)
+        #expect(decoded.effectiveDefaultVisibility(for: .portrait) == (isIPad ? .hidden : .visible))
         #expect(decoded.effectiveDefaultVisibility(for: .landscape) == .hidden)
     }
 
@@ -334,16 +345,16 @@ struct PanelSettingsTests {
         }
     }
 
-    @Test("Landscape opens visible only in the corner layout on corner-capable devices")
+    @Test("The corner layout opens hidden on iPad and visible on other corner-capable devices")
     func cornerLandscapeDefaultVisibility() {
         let corner = PanelSettings.builtInDefault
-        let expected: PanelDefaultVisibility = PanelSettings.canHostCornerLayout ? .visible : .hidden
+        let expected: PanelDefaultVisibility = !isIPad && PanelSettings.canHostCornerLayout ? .visible : .hidden
         #expect(corner.effectiveDefaultVisibility(for: .landscape) == expected)
-        #expect(corner.effectiveDefaultVisibility(for: .portrait) == .visible)
+        #expect(corner.effectiveDefaultVisibility(for: .portrait) == (isIPad ? .hidden : .visible))
         #expect(PanelSettings.default.effectiveDefaultVisibility(for: .landscape) == .hidden)
 
         var explicit = corner
-        explicit.landscapeDefaultVisibility = .hidden
-        #expect(explicit.effectiveDefaultVisibility(for: .landscape) == .hidden)
+        explicit.landscapeDefaultVisibility = .visible
+        #expect(explicit.effectiveDefaultVisibility(for: .landscape) == .visible)
     }
 }

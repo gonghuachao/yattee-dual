@@ -665,7 +665,16 @@ private struct PlayerEventHandlersModifier: ViewModifier {
             }
             .onChange(of: playerState?.currentVideo?.id) { _, _ in
                 handleVideoChange()
+                #if os(iOS)
+                resetPanelsForIPadOpen()
+                #endif
             }
+            #if os(iOS)
+            .onChange(of: navigationCoordinator?.playerExpandTrigger) { _, _ in
+                // Opening the already-loaded video does not change its ID.
+                resetPanelsForIPadOpen()
+            }
+            #endif
             .onChange(of: playerState?.playbackState) { oldState, newState in
                 handlePlaybackStateChange(oldState: oldState, newState: newState)
             }
@@ -768,25 +777,37 @@ private struct PlayerEventHandlersModifier: ViewModifier {
             // Apply the preset's default panel visibility once per expanded
             // player session, now that the authoritative settings are loaded.
             if navigationCoordinator?.hasAppliedPanelDefaultVisibility != true {
-                let visible = applyPanelDefaultVisibility(
-                    layout.effectivePanelSettings,
-                    cornerLayoutFits: navigationCoordinator?.cornerLayoutFits ?? PanelSettings.canHostCornerLayout,
-                    settingsManager: appEnvironment?.settingsManager
-                )
-                #if os(iOS) || os(macOS)
-                LoggingService.shared.logPlayer("[ExpandedPlayerSheet] authoritative apply: visible=\(visible), state=\(isPortraitPanelVisible), wideScreen=\(isInWideScreenLayout)")
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    isPortraitPanelVisible = visible
-                }
-                if !isInWideScreenLayout {
-                    navigationCoordinator?.isPortraitPanelVisible = visible
-                }
-                #endif
+                applyOpeningVisibility(layout.effectivePanelSettings)
                 navigationCoordinator?.hasAppliedPanelDefaultVisibility = true
             }
         }
+    }
+
+    #if os(iOS)
+    private func resetPanelsForIPadOpen() {
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              navigationCoordinator?.isPlayerExpanded == true,
+              playerState?.currentVideo != nil else { return }
+        applyOpeningVisibility(playerControlsLayout.effectivePanelSettings)
+    }
+    #endif
+
+    private func applyOpeningVisibility(_ settings: PanelSettings) {
+        let visible = applyPanelDefaultVisibility(
+            settings,
+            cornerLayoutFits: navigationCoordinator?.cornerLayoutFits ?? PanelSettings.canHostCornerLayout,
+            settingsManager: appEnvironment?.settingsManager
+        )
+        #if os(iOS) || os(macOS)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isPortraitPanelVisible = visible
+        }
+        if !isInWideScreenLayout {
+            navigationCoordinator?.isPortraitPanelVisible = visible
+        }
+        #endif
     }
 }
 

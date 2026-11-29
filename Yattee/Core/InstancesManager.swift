@@ -231,11 +231,26 @@ final class InstancesManager {
         yatteeServerInstances.filter(\.isEnabled)
     }
 
+    #if os(iOS)
+    // Only videos explicitly played or queued from the topic list use its temporary source.
+    private var topicFallbackVideoIDs: Set<VideoID> = []
+
+    func prepareTopicPlayback(for video: Video) {
+        if instance(for: video.id.source) == nil {
+            topicFallbackVideoIDs.insert(video.id)
+        }
+    }
+    #endif
+
     /// Selects an enabled instance appropriate for the given video's content source.
     /// - For PeerTube videos: prefers the exact instance, falls back to any PeerTube instance
     /// - For YouTube/extracted content: uses YouTube-capable instance (Invidious, Piped, Yattee Server)
     func instance(for video: Video) -> Instance? {
-        instance(for: video.id.source)
+        if let configured = instance(for: video.id.source) { return configured }
+        #if os(iOS)
+        if topicFallbackVideoIDs.contains(video.id) { return TopicRecommendations.publicInstance }
+        #endif
+        return nil
     }
 
     /// Selects the instance to load a remote playlist from: Invidious first for

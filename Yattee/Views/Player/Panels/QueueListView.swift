@@ -113,6 +113,10 @@ enum QueuePlaybackActions {
 struct QueueListView: View {
     @Environment(\.appEnvironment) private var appEnvironment
 
+    #if os(iOS)
+    @Environment(\.editMode) private var editMode
+    #endif
+
     /// Called after a row tap starts playback (the host dismisses itself).
     var onPlay: (() -> Void)? = nil
 
@@ -204,11 +208,12 @@ struct QueueListView: View {
 
                 // Up Next section - show all queued videos
                 if !queue.isEmpty {
+                    let upcoming = queue
                     Section {
-                        ForEach(Array(queue.enumerated()), id: \.element.id) { index, queuedVideo in
+                        ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, queuedVideo in
                             QueueItemRow(
                                 queuedVideo: queuedVideo,
-                                index: index + 1, // +1 because "Now Playing" is shown as position 1
+                                index: index + 1,
                                 isCurrentlyPlaying: false,
                                 onRemove: {
                                     withAnimation {
@@ -220,11 +225,18 @@ struct QueueListView: View {
                                     onPlay?()
                                 }
                             )
+                            .accessibilityIdentifier("queue.upNext.\(queuedVideo.id)")
                         }
                         .onMove { source, destination in
-                            guard let fromIndex = source.first else { return }
-                            queueManager?.moveQueueItem(from: fromIndex, to: destination)
+                            queueManager?.moveQueueItems(fromOffsets: source, toOffset: destination)
                         }
+                        #if os(iOS)
+                        .onDelete { offsets in
+                            for index in offsets {
+                                queueManager?.removeFromQueue(id: upcoming[index].id)
+                            }
+                        }
+                        #endif
 
                         // Load more indicator
                         if hasMoreItems {
@@ -261,6 +273,8 @@ struct QueueListView: View {
                 }
             }
             #if os(iOS)
+            .environment(\.editMode, UIDevice.current.userInterfaceIdiom == .pad && queue.count > 1
+                ? .constant(.active) : editMode)
             .if(listStyle == .plain, then: { view in
                 view.listStyle(.plain)
             }, else: { view in

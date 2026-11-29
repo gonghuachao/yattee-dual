@@ -105,7 +105,7 @@ actor GoogleCaptionWindow {
         let span = start..<end
         func document(_ rows: [Int: String]) throws -> String {
             let chinese = span.compactMap { index in rows[index].map { Cue(start: cues[index].start, end: cues[index].end, text: $0) } }
-            if bilingual { return try BilingualSubtitleDocument.render(primary: Array(cues[span]), secondary: chinese) }
+            if bilingual { return try BilingualSubtitleDocument.render(primary: Array(cues[span]), secondary: chinese, pairedOnly: true) }
             return YouTubeTimedTranscript(segments: chinese.map {
                 TranscriptSegment(text: $0.text, start: Double($0.start) / 100, duration: Double($0.end - $0.start) / 100, language: "zh-Hans")
             }).vtt()
@@ -119,7 +119,6 @@ actor GoogleCaptionWindow {
         }
         var shown = initial.chinese[first] != nil
         if shown { try await publishAvailable(initial.chinese) }
-        var changed = false
         // The first request starts exactly at the playhead. Backfill the short overlap last.
         for region in [first..<end, start..<first] {
             var i = region.lowerBound
@@ -138,17 +137,12 @@ actor GoogleCaptionWindow {
                 guard translated.count == j-i else { throw GoogleSubtitleTranslation.Failure.invalidResponse }
                 for (index, cue) in zip(i..<j, translated) { entry?.chinese[index] = cue.text }
                 guard let updated = entry else { throw CancellationError() }
-                changed = true
-                if !shown {
-                    try await publishAvailable(updated.chinese)
-                    shown = true
-                    changed = false
-                }
+                try await publishAvailable(updated.chinese)
+                shown = true
                 await cache?.save(updated, key: key)
                 try Task.checkCancellation()
                 i = j
             }
         }
-        if changed, let entry { try await publishAvailable(entry.chinese) }
     }
 }

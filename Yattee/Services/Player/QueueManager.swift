@@ -127,9 +127,9 @@ final class QueueManager {
         playerState?.removeFromQueue(id: id)
     }
 
-    /// Moves a queue item from one position to another.
-    func moveQueueItem(from sourceIndex: Int, to destinationIndex: Int) {
-        playerState?.moveQueueItem(from: sourceIndex, to: destinationIndex)
+    /// Moves the selected upcoming entries using the list’s insertion offset.
+    func moveQueueItems(fromOffsets source: IndexSet, toOffset destination: Int) {
+        playerState?.moveQueueItems(fromOffsets: source, toOffset: destination)
     }
 
     /// Clears the entire queue.

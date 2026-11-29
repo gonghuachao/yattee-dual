@@ -24,6 +24,7 @@ final class NavigationCoordinator {
     }
 
     #if os(iOS)
+    let topicRecommendations = TopicRecommendationStore()
     let youtubeRecommendations = YouTubeRecommendationStore()
     var personalHomeImportEmpty = false
 

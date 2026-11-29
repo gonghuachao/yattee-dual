@@ -5,10 +5,29 @@
     let activeVideo = "", loaded = "", rows = null, panel, originalParent, previousTime = -1;
     const nativeFetch = window.fetch.bind(window);
     const videoID = () => new URL(location.href).searchParams.get("v") || location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1];
+    let pendingSince = null, initializedCC = false;
+    function showNative() {
+        originalParent?.classList.remove("yattee-bilingual-active");
+        originalParent = null;
+        pendingSince = null;
+    }
+    function hideNative(player) {
+        if (!document.head) return;
+        if (!document.getElementById("yattee-bilingual-style")) {
+            const css = document.createElement("style");
+            css.id = "yattee-bilingual-style";
+            css.textContent = ".yattee-bilingual-active:not(.ad-showing) .ytp-caption-window-container{visibility:hidden!important}";
+            document.head.append(css);
+        }
+        if (originalParent !== player) originalParent?.classList.remove("yattee-bilingual-active");
+        originalParent = player;
+        player.classList.add("yattee-bilingual-active");
+        if (pendingSince === null) pendingSince = Date.now();
+    }
     function reset() {
         english=null; chinese=null; askedForChinese=false; blocked=false; originalTrack=null; requestedOriginal=false; rows = null; loaded = ""; previousTime = -1;
         panel?.remove(); panel = null;
-        originalParent?.classList.remove("yattee-bilingual-active"); originalParent = null;
+        initializedCC = false; showNative();
     }
     let english = null, chinese = null, askedForChinese = false, blocked = false, originalTrack = null;
     let requestedOriginal = false;
@@ -47,27 +66,31 @@
     function accept(url, status, body) {
         if (url.searchParams.get("v") !== videoID()) return;
         if (activeVideo !== videoID()) { reset(); activeVideo=videoID(); }
-        if (status < 200 || status >= 300 || !body) {
-            if (status===429 || url.searchParams.has("tlang")) {
-                blocked=true;
-                if (url.searchParams.has("tlang")) {
-                    const player = document.getElementById("movie_player");
-                    const selected = player?.getOption?.("captions", "track");
-                    selectOriginal(player, originalTrack ?? (isEnglish(selected) ? selected : null));
-                }
-                window.webkit?.messageHandlers?.captionStatus?.postMessage(status===429 ? "limited" : "unavailable");
-            }
+        if (blocked) return;
+        const target = url.searchParams.get("tlang");
+        let parsed = [];
+        if (status >= 200 && status < 300 && body) {
+            try { parsed = parseResponse(body); } catch {}
+        }
+        if (!parsed.length || (isChinese(target) && !parsed.some(c => /\p{Script=Han}/u.test(c.text)))) {
+            if (status === 429 || isChinese(target)) restoreNative(status);
             return;
         }
-        let parsed;
-        try { parsed=parseResponse(body); } catch { return; }
-        if (!parsed.length) return;
-        const target=url.searchParams.get("tlang");
         if (!target) { english=parsed; requestedOriginal=false; }
-        else if (isChinese(target) && parsed.some(c=>/\p{Script=Han}/u.test(c.text))) chinese=parsed;
+        else if (isChinese(target)) chinese=parsed;
         if (english && chinese) {
             rows=[english,chinese]; loaded=activeVideo; update();
         }
+    }
+    function restoreNative(status) {
+        blocked = true;
+        showNative();
+        const player = document.getElementById("movie_player");
+        const selected = player?.getOption?.("captions", "track");
+        if (selected?.translationLanguage && player?.isSubtitlesOn?.() !== false) {
+            selectOriginal(player, originalTrack ?? (isEnglish(selected) ? selected : null));
+        }
+        window.webkit?.messageHandlers?.captionStatus?.postMessage(status === 429 ? "limited" : "unavailable");
     }
     function current(track, time) {
         let lo = 0, hi = track.length;
@@ -87,6 +110,15 @@
             const en=[...tracks,...audio].find(t=>isEnglish(t) && t.kind!=="asr") ||
                      [...tracks,...audio].find(isEnglish);
             const selected=player.getOption?.("captions","track");
+            const zh = (player.getOption?.("captions", "translationLanguages") || []).find(t => isChinese(t.languageCode));
+            if (pendingSince !== null && Date.now() - pendingSince >= 8000) { restoreNative(); return; }
+            if (!((en || isEnglish(selected)) && (zh || isChinese(selected?.translationLanguage?.languageCode)))) return;
+            if (initializedCC && player.isSubtitlesOn?.() === false) { showNative(); return; }
+            hideNative(player);
+            if (!initializedCC) {
+                initializedCC = true;
+                if (player.isSubtitlesOn?.() === false) player.toggleSubtitlesOn?.();
+            }
             if (!english) {
                 if (!isEnglish(selected)) selectOriginal(player, en);
                 else if (selected.translationLanguage &&
@@ -96,10 +128,7 @@
                     selectOriginal(player, selected);
                 }
             }
-            if (player.isSubtitlesOn?.()===false) player.toggleSubtitlesOn?.();
             if (english && !chinese && !askedForChinese && (isEnglish(selected) || en)) {
-                const languages=player.getOption?.("captions","translationLanguages") || [];
-                const zh=languages.find(t => isChinese(t.languageCode));
                 if (zh) {
                     askedForChinese=true;
                     originalTrack={...(isEnglish(selected) ? selected : en)};
@@ -115,14 +144,14 @@
         const video = document.querySelector("#movie_player video") || document.querySelector("video");
         const parent = video?.closest("#movie_player") || video?.parentElement;
         if (!parent || !video) return;
+        if (parent.isSubtitlesOn?.() === false) {
+            if (panel) panel.hidden = true;
+            previousTime = -1;
+            return;
+        }
         if (!panel || !panel.isConnected || originalParent !== parent) {
-            panel?.remove(); originalParent?.classList.remove("yattee-bilingual-active");
-            if (!document.getElementById("yattee-bilingual-style")) {
-                const css = document.createElement("style"); css.id = "yattee-bilingual-style";
-                css.textContent = ".yattee-bilingual-active .ytp-caption-window-container{visibility:hidden!important}";
-                document.head.append(css);
-            }
-            originalParent = parent; parent.classList.add("yattee-bilingual-active");
+            panel?.remove();
+            hideNative(parent);
             panel = document.createElement("div");
             panel.style.cssText = "position:absolute;bottom:2%;left:50%;transform:translateX(-50%);max-width:92%;width:max-content;box-sizing:border-box;padding:.45em .9em;background:rgba(16,16,16,.76);border-radius:.65em;pointer-events:none;z-index:50;text-align:center;line-height:1.42;font-family:Arial,'PingFang SC',sans-serif;font-weight:400;white-space:normal";
             for (const color of ["#ffff00","#ffffff"]) { const line = document.createElement("div"); line.style.color=color; panel.append(line); }
@@ -137,14 +166,25 @@
         previousTime = time;
         const top=current(rows[0], time), bottom=current(rows[1], time);
         panel.children[0].textContent=top; panel.children[1].textContent=bottom;
-        panel.hidden=!(top || bottom);
+        panel.hidden=!(top && bottom);
     }
     // Read only the caption responses the official player itself requested. Its
     // own English and Auto-translate controls issue both requests in this session.
+    function startRequest(url) {
+        if (!url) return;
+        const player = document.getElementById("movie_player");
+        const zh = player?.getOption?.("captions", "translationLanguages")?.some(t => isChinese(t.languageCode));
+        if (activeVideo !== videoID()) { reset(); activeVideo = videoID(); }
+        if (!blocked && (zh || isChinese(url.searchParams.get("tlang"))) && player && player.isSubtitlesOn?.() !== false) {
+            initializedCC = true;
+            hideNative(player);
+        }
+    }
     const xhrOpen=XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open=function(method, value, ...rest) {
         const result=xhrOpen.call(this,method,value,...rest);
         const url=trackRequest(value);
+        startRequest(url);
         if (url) this.addEventListener("load",()=>{
             try {
                 if (this.responseType==="json") accept(url,this.status,JSON.stringify(this.response));
@@ -157,10 +197,12 @@
     window.fetch=function(resource,init) {
         const response=nativeFetch(resource,init);
         const url=trackRequest(resource instanceof Request ? resource.url : resource);
+        startRequest(url);
         if (url) response.then(async r=>accept(url,r.status,await r.clone().text())).catch(()=>{});
         return response;
     };
     document.addEventListener("timeupdate",update,true);
     window.addEventListener("pagehide",reset);
-    setInterval(setup,900);
+    document.addEventListener("loadedmetadata",setup,true);
+    setInterval(setup,250);
 })();

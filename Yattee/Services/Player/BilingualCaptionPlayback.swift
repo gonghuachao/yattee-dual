@@ -2,7 +2,7 @@
 //  BilingualCaptionPlayback.swift
 //  Yattee
 //
-//  Prepare one styled track per selected pair without delaying video startup.
+//  Prepare a styled subtitle track for the selected pair and playback position.
 //
 
 import Foundation
@@ -14,6 +14,7 @@ final class BilingualCaptionPlayback {
         let primary: Caption?
         let secondary: Caption
         let source: Caption
+        let hasGoogleFallback: Bool
     }
 
     private let cache: GoogleCaptionCache
@@ -29,6 +30,7 @@ final class BilingualCaptionPlayback {
     @ObservationIgnored private var change: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private var failure: (@MainActor (String) -> Void)?
     @ObservationIgnored private var retryAfter: Date?
+    private(set) var failed = false
     private(set) var prepared: Caption?
     private(set) var message: String?
 
@@ -44,6 +46,7 @@ final class BilingualCaptionPlayback {
         change = nil
         failure = nil
         selection = nil
+        failed = false
         message = nil
         if let prepared { try? FileManager.default.removeItem(at: prepared.url) }
         prepared = nil
@@ -53,6 +56,7 @@ final class BilingualCaptionPlayback {
         guard let prepared, prepared.url.standardizedFileURL == url.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: prepared.url)
         self.prepared = nil
+        failed = true
         if selection?.secondary.isSonnetTranslation == true { message = String(localized: "captions.sonnet.unavailable"); return }
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
@@ -67,6 +71,7 @@ final class BilingualCaptionPlayback {
             guard next.source.pickedFileName == nil, ["http", "https"].contains(next.source.url.scheme),
                   DualSubtitlePreferences.languageKey(next.source.languageCode) == "en",
                   DualSubtitlePreferences.languageKey(next.secondary.languageCode) == "zh-Hans" else {
+                failed = true
                 message = String(localized: "captions.google.unavailable")
                 if let message { onFailure(message) }
                 return
@@ -93,6 +98,7 @@ final class BilingualCaptionPlayback {
                 try install(content, ext: ext, for: next, onChange: onChange)
             } catch {
                 guard !Task.isCancelled, selection == next else { return }
+                failed = true
                 if next.secondary.isTranslation {
                     if case YouTubeTranslatedCaptions.Failure.limited = error {
                         message = String(localized: "captions.youtube.limited")
@@ -101,6 +107,7 @@ final class BilingualCaptionPlayback {
                     }
                     if let message { onFailure(message) }
                 }
+                if selection == next { onChange() }
             }
         }
     }
@@ -125,8 +132,11 @@ final class BilingualCaptionPlayback {
                 guard !Task.isCancelled, self.selection == selection else { return }
                 retryAfter = Date().addingTimeInterval(30)
                 let notice = selection.secondary.isSonnetTranslation ? String(localized: "captions.sonnet.unavailable") : String(localized: "captions.google.unavailable")
-                if message != notice { failure?(notice) }
+                let notify = message != notice
+                failed = true
                 message = notice
+                if notify { failure?(notice) }
+                if self.selection == selection { change() }
             }
         }
     }
@@ -137,6 +147,7 @@ final class BilingualCaptionPlayback {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
         try content.write(to: file, atomically: true, encoding: .utf8)
+        failed = false
         covered = coverage
         let previous = prepared
         prepared = Caption(label: pair.secondary.label, languageCode: pair.secondary.languageCode, url: file)
@@ -148,16 +159,32 @@ final class BilingualCaptionPlayback {
     private nonisolated static func document(_ pair: Selection) async throws -> (String, String) {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        let secondary: String
-        if pair.secondary.isTranslation {
-            secondary = try await YouTubeTranslatedCaptions.fetch(videoID: pair.videoID, source: pair.source, target: pair.secondary.languageCode)
-        } else {
-            secondary = try await readCaption(pair.secondary, session: session)
+        func secondaryText() async throws -> String {
+            guard pair.secondary.isTranslation else { return try await readCaption(pair.secondary, session: session) }
+            func fetch() async throws -> String {
+                try await YouTubeTranslatedCaptions.fetch(videoID: pair.videoID, source: pair.source, target: pair.secondary.languageCode)
+            }
+            guard pair.hasGoogleFallback else { return try await fetch() }
+            // Leave time in the opening budget for Google if the automatic YouTube request stalls.
+            return try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask { try await fetch() }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(3))
+                    throw YouTubeTranslatedCaptions.Failure.unavailable
+                }
+                defer { group.cancelAll() }
+                guard let value = try await group.next() else { throw CancellationError() }
+                return value
+            }
         }
-        guard let primary = pair.primary else { return (secondary, "vtt") }
-        try Task.checkCancellation()
+        async let secondary = secondaryText()
+        guard let primary = pair.primary else { return (try await secondary, "vtt") }
         let original = try await readCaption(primary, session: session)
-        return (try BilingualSubtitleDocument.render(primary: original, secondary: secondary), "ass")
+        let translated = try await secondary
+        try Task.checkCancellation()
+        let content = try BilingualSubtitleDocument.render(primary: BilingualSubtitleDocument.cues(original),
+                                                         secondary: BilingualSubtitleDocument.cues(translated), pairedOnly: true)
+        return (content, "ass")
     }
 
     private nonisolated static func readCaption(_ caption: Caption, session: URLSession) async throws -> String {

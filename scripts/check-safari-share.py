@@ -153,8 +153,34 @@ def run():
         wait_for(["Save"],click=True)
         verify_storage()
         print("PASS: Safari share, recommendation import, multi-selection, persisted playlist order",flush=True)
+def check_topic_sidebar():
+    stop = time.monotonic()+60
+    while time.monotonic()<stop:
+        nodes = tree()
+        if any(n.get("AXUniqueId")=="topic.add" for n in nodes):
+            if axe("tap","--id","topic.add",check=False).returncode==0:
+                break
+        control = next((n for n in nodes if (n.get("AXLabel") or "").lower() in
+                        ("show sidebar","sidebar","toggle sidebar","show the sidebar") and n.get("type")=="Button"),None)
+        if control:
+            tap(control)
+        else:
+            axe("gesture","scroll-down","--until-label","Add topic","--max-swipes","2",check=False)
+        time.sleep(1)
+    else:
+        raise RuntimeError("Topic creation button unavailable in iPad sidebar")
+    axe("tap","--id","topic.name","--wait-timeout","8")
+    axe("type","Field composition")
+    axe("tap","--id","topic.save","--wait-timeout","8")
+    wait_for(["Refresh recommendations"])
+    wait_for(["Claude model","Sonnet"])
+    wait_for(["Field composition"])
+    capture("04-topic")
+    print("PASS: sidebar topic creation and model selection controls",flush=True)
+
 try:
     run()
+    check_topic_sidebar()
 except Exception:
     capture("failure")
     (evidence/"failure.json").write_text(json.dumps(tree()))

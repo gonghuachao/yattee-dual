@@ -109,7 +109,7 @@ enum BilingualSubtitleDocument {
         try render(primary: cues(primary), secondary: cues(secondary))
     }
 
-    static func render(primary a: [Cue], secondary b: [Cue]) throws -> String {
+    static func render(primary a: [Cue], secondary b: [Cue], pairedOnly: Bool = false) throws -> String {
         guard !a.isEmpty, !b.isEmpty else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
         var output = """
         [Script Info]
@@ -135,6 +135,7 @@ enum BilingualSubtitleDocument {
             while j + 1 < b.count && b[j + 1].start <= start { j += 1 }
             let upper = a[i].start <= start && start < a[i].end ? lines(a[i].text, font: latin) : []
             let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chineseFont) : []
+            if pairedOnly && (upper.isEmpty || lower.isEmpty) { continue }
             let rows = upper + lower
             guard let width = rows.map(\.1).max() else { continue }
             let w = width + 48, h = rows.count * 44 + 22, r = 15, k = 7
@@ -148,6 +149,7 @@ enum BilingualSubtitleDocument {
                 output += "Dialogue: 1,\(columns){\\an8\\pos(640,\(y + inset + index * 44))\(style)}\(row.0)\n"
             }
         }
+        guard !pairedOnly || output.contains("Dialogue: 1,") else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
         return output
     }
 }

@@ -190,6 +190,12 @@ struct UnifiedTabView: View {
                 sidebarRow(for: item)
             }
 
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad, let appEnvironment {
+                TopicSidebarSection(store: appEnvironment.navigationCoordinator.topicRecommendations, router: router)
+            }
+            #endif
+
             if !sidebarManager.hasNoSources && (settingsManager?.sidebarSourcesEnabled ?? true) {
                 Section(String(localized: "sidebar.section.sources")) {
                     ForEach(sidebarManager.sortedSourceItems) { item in
@@ -244,6 +250,14 @@ struct UnifiedTabView: View {
             NavigationStack(path: router.path(for: .search)) {
                 SearchView(searchText: Bindable(router).searchText).withNavigationDestinations()
             }
+        #if os(iOS)
+        case .recommendationTopic(let id):
+            if let appEnvironment {
+                NavigationStack {
+                    TopicRecommendationsView(id: id, app: appEnvironment)
+                }
+            }
+        #endif
         case .subscriptionsFeed:
             NavigationStack(path: router.path(for: .subscriptionsFeed)) {
                 SubscriptionsView().withNavigationDestinations()
@@ -648,6 +662,10 @@ extension UnifiedTabView {
         router.ensureSelectionIsAvailable(
             isAvailable: { item in
                 switch item {
+                #if os(iOS)
+                case .recommendationTopic:
+                    return UIDevice.current.userInterfaceIdiom == .pad
+                #endif
                 case .channel, .playlist, .remotePlaylist, .mediaSource, .instance, .nowPlaying:
                     return true
                 default:

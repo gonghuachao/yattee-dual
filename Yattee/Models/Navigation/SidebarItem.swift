@@ -15,6 +15,9 @@ enum SidebarItem: Hashable, Identifiable {
     case sources
     case settings
     case nowPlaying
+    #if os(iOS)
+    case recommendationTopic(UUID)
+    #endif
     case openURL
     case remoteControl
 
@@ -56,6 +59,10 @@ enum SidebarItem: Hashable, Identifiable {
             return "sources"
         case .settings:
             return "settings"
+        #if os(iOS)
+        case .recommendationTopic(let id):
+            return "recommendation-topic-\(id)"
+        #endif
         case .nowPlaying:
             return "now-playing"
         case .openURL:
@@ -101,6 +108,10 @@ enum SidebarItem: Hashable, Identifiable {
             return String(localized: "tabs.sources")
         case .settings:
             return String(localized: "tabs.settings")
+        #if os(iOS)
+        case .recommendationTopic:
+            return String(localized: "topics.title")
+        #endif
         case .nowPlaying:
             return String(localized: "sidebar.nowPlaying")
         case .openURL:
@@ -144,6 +155,10 @@ enum SidebarItem: Hashable, Identifiable {
             return "server.rack"
         case .settings:
             return "gear"
+        #if os(iOS)
+        case .recommendationTopic:
+            return "text.magnifyingglass"
+        #endif
         case .nowPlaying:
             return "play.circle.fill"
         case .openURL:
@@ -181,6 +196,10 @@ enum SidebarItem: Hashable, Identifiable {
     /// Returns nil for items that are root views (home, search) which don't push.
     func navigationDestination() -> NavigationDestination? {
         switch self {
+        #if os(iOS)
+        case .recommendationTopic:
+            return nil
+        #endif
         case .home, .search, .sources, .settings, .nowPlaying, .openURL, .remoteControl:
             // These are root tabs, not push destinations
             return nil

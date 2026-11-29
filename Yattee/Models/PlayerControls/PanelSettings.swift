@@ -435,7 +435,7 @@ struct PanelSettings: Codable, Hashable, Sendable {
     var defaultVisibility: PanelDefaultVisibility?
 
     /// Default panel visibility when the player opens in portrait. Effective
-    /// default: the legacy value, else `.visible`.
+    /// default: the legacy value, else hidden on iPad and visible elsewhere.
     var portraitDefaultVisibility: PanelDefaultVisibility?
 
     /// Default panel visibility when the player opens in landscape (the wide
@@ -496,9 +496,7 @@ struct PanelSettings: Codable, Hashable, Sendable {
     var effectiveLayoutMode: PanelLayoutMode { layoutMode ?? .stacked }
 
     /// The default visibility for an orientation: its own value, else the
-    /// legacy single value, else portrait visible / landscape hidden — except
-    /// landscape in the corner layout on a device that can show it, where the
-    /// panels are the point of the layout and open visible.
+    /// legacy single value, else the device and layout defaults.
     func effectiveDefaultVisibility(for orientation: PanelOrientation) -> PanelDefaultVisibility {
         effectiveDefaultVisibility(for: orientation, cornerLayoutFits: Self.canHostCornerLayout)
     }
@@ -508,6 +506,12 @@ struct PanelSettings: Codable, Hashable, Sendable {
     /// Duo exterior display can't host it and falls back to the floating
     /// widescreen panel, which must not open by default.
     func effectiveDefaultVisibility(for orientation: PanelOrientation, cornerLayoutFits: Bool) -> PanelDefaultVisibility {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let configured = orientation == .portrait ? portraitDefaultVisibility : landscapeDefaultVisibility
+            return configured ?? defaultVisibility ?? .hidden
+        }
+        #endif
         switch orientation {
         case .portrait:
             return portraitDefaultVisibility ?? defaultVisibility ?? .visible

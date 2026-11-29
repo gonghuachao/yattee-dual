@@ -911,6 +911,13 @@ final class MPVBackend: PlayerBackend {
                                 embeddedPrimary: embeddedPrimary, tracks: tracks)
     }
 
+    #if os(iOS) && targetEnvironment(simulator)
+    /// Read the text mpv is displaying at the playhead for the simulator playback check.
+    func displayedSubtitleText() async -> String? {
+        await mpvClient?.getStringAsync("sub-text")
+    }
+    #endif
+
     func disableSecondarySubtitles() {
         mpvClient?.disableSecondarySubtitles()
     }

@@ -218,6 +218,10 @@ private var runLiveAcceptance: Bool {
     Bundle(for: BilingualFixture.self).url(forResource: "RunLiveAcceptance", withExtension: "txt") != nil
 }
 @Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
+    @MainActor @Test func playerOpensFullscreenAndReordersUpNext() async throws {
+        try await IPadPlayerAcceptance.checkFullscreenAndQueueDrag()
+    }
+
     @MainActor @Test
     func coldBrewRecommendationShowsBilingualCaptions() async throws {
         let app = AppEnvironment.shared
@@ -228,6 +232,9 @@ private var runLiveAcceptance: Bool {
             player.stop()
             app.instancesManager.remove(instance)
         }
+        let resume = app.settingsManager.resumeAction
+        app.settingsManager.resumeAction = .startFromBeginning
+        defer { app.settingsManager.resumeAction = resume }
         let navigation = app.navigationCoordinator
         let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "The Cold Brew Recipe You Should Be Making")
         let saved = try JSONEncoder().encode(navigation.youtubeRecommendations.rows)
@@ -243,24 +250,46 @@ private var runLiveAcceptance: Bool {
         // The runner taps the accessible recommendation button while this hosted test observes mpv.
         let deadline = ContinuousClock.now.advanced(by: .seconds(80))
         while ContinuousClock.now < deadline {
-            if player.state.currentTime >= 1.52, player.currentCaption?.languageCode == "en",
-               player.secondaryCaption.map({ DualSubtitlePreferences.languageKey($0.languageCode) == "zh-Hans" }) == true,
-               let file = player.bilingualPlayback.prepared?.url,
-               player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) {
+            guard player.state.currentVideo?.id.videoID == card.id else {
+                try await Task.sleep(for: .milliseconds(35))
+                continue
+            }
+            let tracks = player.embeddedTracks.filter { $0.type == .sub && $0.isSelected }
+            for track in tracks {
+                try #require(track.externalFilename?.hasSuffix(".ass") == true, "Raw caption selected at \(player.state.currentTime)s")
+            }
+            if let backend = player.currentBackend as? MPVBackend,
+               let displayed = await backend.displayedSubtitleText(), !displayed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let shownAt = player.state.currentTime
+                let source = try #require(player.currentCaption)
+                let file = try #require(player.bilingualPlayback.prepared?.url)
+                try #require(source.baseLanguageCode == "en")
+                try #require(player.secondaryCaption.map { DualSubtitlePreferences.languageKey($0.languageCode) } == "zh-Hans")
+                try #require(tracks.contains { $0.externalFilename == file.path || $0.externalFilename == file.absoluteString })
                 let document = try String(contentsOf: file, encoding: .utf8)
-                let english = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&H00FFFF&"#) }
-                let chinese = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&HFFFFFF&"#) }
-                guard let firstEnglish = english.first(where: { $0.lowercased().contains("cold brew") }) else { try await Task.sleep(for: .milliseconds(100)); continue }
-                let bounds = firstEnglish.components(separatedBy: ",").prefix(3)
-                let matching = chinese.contains { row in
-                    row.components(separatedBy: ",").prefix(3).elementsEqual(bounds) &&
-                    row.range(of: #"[\p{Han}]"#, options: .regularExpression) != nil
-                }
-                try #require(matching)
+                let events = document.components(separatedBy: .newlines).filter { $0.hasPrefix("Dialogue: ") }
+                let first = try #require(events.first)
+                let interval = first.components(separatedBy: ",")[1...2]
+                let firstEvents = events.prefix { $0.components(separatedBy: ",")[1...2].elementsEqual(interval) }
+                let english = try #require(firstEvents.first { $0.contains(#"\c&H00FFFF&"#) })
+                let chinese = try #require(firstEvents.first { $0.contains(#"\c&HFFFFFF&"#) })
+                try #require(first.contains(#"\p1\c&H101010&\alpha&H40&"#) && first.contains(" b "))
+                let upper = try #require(english.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
+                let lower = try #require(chinese.components(separatedBy: "}").last?.trimmingCharacters(in: .whitespaces))
+                try #require(!upper.isEmpty && lower.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
+                try #require(displayed.contains(upper) && displayed.contains(lower), "First text displayed by mpv: \(displayed)")
+                func seconds(_ field: String) -> Double { field.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) } }
+                let firstStart = seconds(interval[1])
+                let firstEnd = seconds(interval[2])
+                try #require(shownAt >= firstStart - 0.3 && shownAt < min(firstEnd + 0.3, firstStart + 0.5), "First cue shown at \(shownAt)s, expected \(firstStart)s")
+                let raw = try await YouTubeTranslatedCaptions.read(source.url.absoluteURL, session: .shared)
+                let original = try YouTubeTimedTranscript.webVTT(raw, language: source.languageCode)
+                let sourceStart = try #require(BilingualSubtitleDocument.cues(original).first?.start)
+                try #require(abs(firstStart - Double(sourceStart) / 100) <= 0.1, "Styled track skipped the opening source cue")
                 try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("cold-brew-verified"))
                 return
             }
-            try await Task.sleep(for: .milliseconds(200))
+            try await Task.sleep(for: .milliseconds(35))
         }
         Issue.record("Recommendation playback: time=\(player.state.currentTime), error=\(player.state.errorMessage ?? "none"), tracks=\(player.embeddedTracks.count), status=\(player.bilingualPlayback.message ?? "none")")
     }
