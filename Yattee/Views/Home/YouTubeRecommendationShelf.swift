@@ -103,7 +103,6 @@ struct YouTubeRecommendationShelf: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
                         ForEach(rows) { row in
-                            VStack(alignment: .leading, spacing: 0) {
                             Button {
                                 if selecting {
                                     if let i = picked.firstIndex(where: { $0.id == row.id }) { picked.remove(at: i) }
@@ -128,10 +127,12 @@ struct YouTubeRecommendationShelf: View {
                                             }
                                         }
                                     Text(verbatim: row.title).font(.subheadline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                                        .padding(.trailing, selecting ? 0 : 42).frame(maxWidth: .infinity, alignment: .leading)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             .accessibilityLabel(Text(verbatim: row.title))
-                            if !selecting { RecommendationActions(video: row.video, app: environment).frame(maxWidth: .infinity, alignment: .trailing) }
+                            .overlay(alignment: .bottomTrailing) {
+                                if !selecting { RecommendationActions(video: row.video, app: environment) }
                             }
                         }
                     }

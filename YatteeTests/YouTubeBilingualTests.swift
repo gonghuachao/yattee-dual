@@ -123,8 +123,19 @@ struct YouTubeBilingualTests {
             player.stop()
             app.instancesManager.remove(instance)
         }
-        let watch = URL(string: "https://www.youtube.com/watch?v=c1UbW3cKGe0")!
-        app.navigationCoordinator.openYouTubeRecommendation(watch, in: app)
+        let navigation = app.navigationCoordinator
+        let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "The Cold Brew Recipe You Should Be Making")
+        let saved = try JSONEncoder().encode(navigation.youtubeRecommendations.rows)
+        defer {
+            if !navigation.youtubeRecommendations.replace(with: saved) { navigation.youtubeRecommendations.clear() }
+        }
+        let imported = try JSONEncoder().encode([card])
+        try #require(navigation.youtubeRecommendations.replace(with: imported))
+        navigation.isPlayerExpanded = false
+        navigation.router.popToRoot(.home)
+        navigation.router.select(.home)
+        try Data("ready".utf8).write(to: URL.documentsDirectory.appendingPathComponent("tap-cold-brew"))
+        // The runner taps the accessible recommendation button while this hosted test observes mpv.
         let deadline = ContinuousClock.now.advanced(by: .seconds(80))
         while ContinuousClock.now < deadline {
             if player.state.currentTime >= 1.52, player.currentCaption?.languageCode == "en",
@@ -134,7 +145,7 @@ struct YouTubeBilingualTests {
                 let document = try String(contentsOf: file, encoding: .utf8)
                 let english = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&H00FFFF&"#) }
                 let chinese = document.components(separatedBy: .newlines).filter { $0.contains(#"\c&HFFFFFF&"#) }
-                let firstEnglish = try #require(english.first { $0.lowercased().contains("cold brew") })
+                guard let firstEnglish = english.first(where: { $0.lowercased().contains("cold brew") }) else { try await Task.sleep(for: .milliseconds(100)); continue }
                 let bounds = firstEnglish.components(separatedBy: ",").prefix(3)
                 let matching = chinese.contains { row in
                     row.components(separatedBy: ",").prefix(3).elementsEqual(bounds) &&
@@ -182,6 +193,7 @@ struct YouTubeBilingualTests {
                    player.state.playbackState == .playing { return }
                 try await Task.sleep(for: .milliseconds(100))
             }
+            Issue.record("Player failed to reach \(target)s; at \(player.state.currentTime)s, \(player.state.errorMessage ?? "no error")")
             throw URLError(.timedOut)
         }
         func waitForPair(seconds: Int) async throws {
@@ -202,6 +214,8 @@ struct YouTubeBilingualTests {
         app.navigationCoordinator.openYouTubeRecommendation(watch, in: app)
         try await waitForPosition(floor(saved))
         try await waitForPair(seconds: 2)
+        let proof = "\(ProcessInfo.processInfo.processIdentifier) \(player.state.currentTime)"
+        try Data(proof.utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-last-position"))
         try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-seek-reopen-verified"))
     }
 
@@ -232,7 +246,7 @@ struct YouTubeBilingualTests {
                         if player.state.currentTime > 340.1, player.state.currentStream?.url.isFileURL == true,
                            player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == captions.path || $0.externalFilename == captions.absoluteString) }) {
                             player.stop()
-                            await manager.delete(download)
+                            manager.saveDownloadsImmediately()
                             try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("offline-verified"))
                             return
                         }
@@ -245,6 +259,42 @@ struct YouTubeBilingualTests {
             try await Task.sleep(for: .milliseconds(250))
         }
         Issue.record("Bilingual download never reached completion")
+    }
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YATTEE_RELAUNCH_CAPTIONS"] == "1"))
+    func restoredAfterAppExit() async throws {
+        let app = AppEnvironment.shared
+        let player = app.playerService
+        let proof = try String(contentsOf: URL.documentsDirectory.appendingPathComponent("long-last-position"), encoding: .utf8).split(separator: " ")
+        try #require(proof.count == 2 && String(proof[0]) != String(ProcessInfo.processInfo.processIdentifier))
+        let t = try #require(Double(proof[1]))
+        let instance = Instance(type: .invidious, url: URL(string: "https://yt.chocolatemoo53.com")!)
+        app.instancesManager.add(instance)
+        defer { player.stop(); app.instancesManager.remove(instance) }
+        let url = URL(string: "https://www.youtube.com/watch?v=zjkBMFhNj_g")!
+        app.navigationCoordinator.openYouTubeRecommendation(url, in: app)
+        let deadline = Date().addingTimeInterval(90)
+        var playingSince: Date?
+        while Date() < deadline {
+            let current = player.state.currentTime
+            if current >= floor(t), current < t+18, player.state.playbackState == .playing {
+                if playingSince == nil { playingSince = .now }
+                if let file = player.bilingualPlayback.prepared?.url,
+                   player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == file.path || $0.externalFilename == file.absoluteString) }) {
+                    let rows = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").filter { row in
+                        let fields = row.split(separator: ",", maxSplits: 3)
+                        func seconds(_ f: Substring) -> Double { f.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) } }
+                        return row.hasPrefix("Dialogue: 1,") && fields.count == 4 && seconds(fields[1]) <= current && current < seconds(fields[2])
+                    }
+                    if rows.contains(where: { $0.contains(#"\c&H00FFFF&"#) }), rows.contains(where: { $0.contains(#"\c&HFFFFFF&"#) && $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }) {
+                        try #require(Date().timeIntervalSince(playingSince!) <= 2)
+                        try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("app-relaunch-verified"))
+                        return
+                    }
+                }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("New app process did not resume with bilingual captions")
     }
     #endif
 

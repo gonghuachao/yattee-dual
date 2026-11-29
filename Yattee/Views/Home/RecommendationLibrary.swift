@@ -17,13 +17,9 @@ struct RecommendationActions: View {
     let app: AppEnvironment
 
     var body: some View {
-        let data = app.dataManager
-        let downloads = app.downloadManager
         Menu {
-            Button {
-                data.addToPlaylist(video, playlist: data.watchLaterPlaylist())
-                app.toastManager.showSuccess(String(localized: "library.watchLater.saved"))
-            } label: { Label("library.watchLater", systemImage: "clock") }
+            LaterAndOfflineActions(video: video, app: app)
+            let data = app.dataManager
             let bookmarked = data.isBookmarked(videoID: video.id.videoID)
             Button {
                 if bookmarked { data.removeBookmark(for: video.id.videoID) }
@@ -31,17 +27,31 @@ struct RecommendationActions: View {
             } label: {
                 Label(bookmarked ? String(localized: "video.context.removeFromBookmarks") : String(localized: "video.context.addToBookmarks"), systemImage: "bookmark")
             }
-            let preparing = downloads.preparingBilingual.contains(video.id)
-            let downloaded = downloads.download(for: video.id)?.localCaptionPath?.hasSuffix("_en-zh.ass") == true && downloads.downloadedVideoIDs.contains(video.id)
-            Button {
-                Task { await download() }
-            } label: {
-                Label(preparing ? String(localized: "offline.preparing") : downloaded ? String(localized: "offline.ready") : String(localized: "offline.save"), systemImage: "arrow.down.circle")
-            }.disabled(preparing || downloaded || downloads.downloadingVideoIDs.contains(video.id))
         } label: {
             Image(systemName: "ellipsis").frame(width: 44, height: 44)
         }
         .accessibilityLabel(Text("library.actions \(video.title)"))
+    }
+
+}
+
+struct LaterAndOfflineActions: View {
+    let video: Video
+    let app: AppEnvironment
+    var body: some View {
+        let data = app.dataManager
+        let downloads = app.downloadManager
+        Button {
+            data.addToPlaylist(video, playlist: data.watchLaterPlaylist())
+            app.toastManager.showSuccess(String(localized: "library.watchLater.saved"))
+        } label: { Label("library.watchLater", systemImage: "clock") }
+        let preparing = downloads.preparingBilingual.contains(video.id)
+        let downloaded = downloads.download(for: video.id)?.localCaptionPath?.hasSuffix("_en-zh.ass") == true && downloads.downloadedVideoIDs.contains(video.id)
+        Button {
+            Task { await download() }
+        } label: {
+            Label(preparing ? String(localized: "offline.preparing") : downloaded ? String(localized: "offline.ready") : String(localized: "offline.save"), systemImage: "arrow.down.circle")
+        }.disabled(preparing || downloaded || downloads.downloadingVideoIDs.contains(video.id))
     }
 
     private func download() async {
@@ -94,8 +104,11 @@ struct RecommendationPlaylistEditor: View {
         let playlist = data.createPlaylist(title: data.uniquePlaylistTitle(name.isEmpty ? String(localized: "library.newPlaylist") : name))
         for video in videos { data.addToPlaylist(video, playlist: playlist) }
         dismiss()
-        if play { app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: playlist.title) }
-        else { app.navigationCoordinator.router.push(.playlist(.local(playlist.id, title: playlist.title))) }
+        if play {
+            app.playerService.state.queueMode = .normal
+            app.settingsManager.queueAutoPlayNext = true
+            app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: playlist.title)
+        } else { app.navigationCoordinator.router.push(.playlist(.local(playlist.id, title: playlist.title))) }
     }
 }
 

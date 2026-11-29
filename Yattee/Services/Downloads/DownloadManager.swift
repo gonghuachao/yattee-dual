@@ -351,7 +351,7 @@ final class DownloadManager: NSObject {
                 let previous = download.localCaptionPath
                 try installBilingual(bilingualDocument, in: &download)
                 completedDownloads[index] = download
-                saveDownloads()
+                saveDownloadsImmediately()
                 if let previous, previous != download.localCaptionPath {
                     try? fileManager.removeItem(at: downloadsDirectory().appendingPathComponent(previous))
                 }

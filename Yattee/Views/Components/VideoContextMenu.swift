@@ -234,6 +234,11 @@ struct VideoContextMenuContent: View {
         }
 
         #if !os(tvOS)
+        #if os(iOS)
+        if let appEnvironment, video.id.source == .global(provider: ContentSource.youtubeProvider) {
+            LaterAndOfflineActions(video: video, app: appEnvironment)
+        }
+        #endif
         // Download / Cancel download / Downloaded
         if showDownloadOption {
             if isDownloading, let download = activeDownload {
