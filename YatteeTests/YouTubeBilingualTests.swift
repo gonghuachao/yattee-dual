@@ -112,8 +112,8 @@ struct YouTubeBilingualTests {
     }
 
     @Test func offlineEncodeKeepsResolutionFrameRateAndHardwareDecode() {
-        func stream(_ codec: String, _ size: Int64, fps: Int = 30, resolution: StreamResolution = .p720) -> Stream {
-            Stream(url: URL(fileURLWithPath: "/movie"), resolution: resolution, format: "mp4",
+        func stream(_ codec: String, _ size: Int64, fps: Int = 30, resolution: StreamResolution = .p720) -> Yattee.Stream {
+            Yattee.Stream(url: URL(fileURLWithPath: "/movie"), resolution: resolution, format: "mp4",
                    videoCodec: codec, fileSize: size, fps: fps)
         }
         let large = stream("vp9", 50)
