@@ -49,15 +49,23 @@ enum YouTubeTranslatedCaptions {
             }
         }
         let response = try JSONDecoder().decode(PlayerResponse.self, from: Data(html[start..<end].utf8))
-        guard let tracks = response.captions?.playerCaptionsTracklistRenderer,
-              let language = tracks.translationLanguages?.first(where: {
-                  DualSubtitlePreferences.languageKey($0.languageCode) == DualSubtitlePreferences.languageKey(target)
-              })?.languageCode else { throw Failure.unavailable }
-        let candidates = tracks.captionTracks.filter {
-            $0.isTranslatable == true && DualSubtitlePreferences.languageKey($0.languageCode) == DualSubtitlePreferences.languageKey(source)
+        guard let tracks = response.captions?.playerCaptionsTracklistRenderer else { throw Failure.unavailable }
+        let targetKey = DualSubtitlePreferences.languageKey(target)
+        let published = tracks.captionTracks.filter { DualSubtitlePreferences.languageKey($0.languageCode) == targetKey }
+        let track: PlayerResponse.Captions.Tracks.Track
+        var translation: String?
+        if let match = published.first(where: { $0.kind != "asr" }) ?? published.first {
+            track = match
+        } else {
+            let candidates = tracks.captionTracks.filter {
+                $0.isTranslatable == true && DualSubtitlePreferences.languageKey($0.languageCode) == DualSubtitlePreferences.languageKey(source)
+            }
+            guard let language = tracks.translationLanguages?.first(where: { DualSubtitlePreferences.languageKey($0.languageCode) == targetKey }),
+                  let match = candidates.first(where: { $0.kind != "asr" }) ?? candidates.first else { throw Failure.unavailable }
+            translation = language.languageCode
+            track = match
         }
-        guard let track = candidates.first(where: { $0.kind != "asr" }) ?? candidates.first,
-              var parts = URLComponents(string: track.baseUrl),
+        guard var parts = URLComponents(string: track.baseUrl),
               parts.scheme == "https", ["www.youtube.com", "youtube.com", "m.youtube.com"].contains(parts.host),
               parts.path == "/api/timedtext", parts.user == nil, parts.password == nil, parts.port == nil else {
             throw Failure.unavailable
@@ -65,8 +73,14 @@ enum YouTubeTranslatedCaptions {
         // Keep the server-issued query byte-for-byte, including signed values.
         var query = (parts.percentEncodedQuery ?? "").split(separator: "&").map(String.init)
         query.removeAll { ["tlang", "fmt"].contains(String($0.prefix { $0 != "=" })) }
-        query.append("tlang=" + language)
-        query.append("fmt=vtt")
+        if let translation {
+            var item = URLComponents()
+            item.queryItems = [URLQueryItem(name: "tlang", value: translation)]
+            guard let encoded = item.percentEncodedQuery else { throw Failure.unavailable }
+            query.append(encoded)
+        }
+        let format = parts.queryItems?.first { $0.name == "fmt" }?.value
+        query.append(targetKey.hasPrefix("zh") && format == "srv1" ? "fmt=srv1" : "fmt=vtt")
         parts.percentEncodedQuery = query.joined(separator: "&")
         guard let url = parts.url else { throw Failure.unavailable }
         return url
@@ -97,12 +111,18 @@ enum YouTubeTranslatedCaptions {
             items.removeAll { $0.name == "tlang" }
             items.append(.init(name: "tlang", value: target))
             parts.queryItems = items
-            if let url = parts.url, let result = try? await read(url, session: session), verified(result, target: target) { return result }
+            if let url = parts.url {
+                do {
+                    let result = try await read(url, session: session)
+                    if let vtt = try? YouTubeTimedTranscript.webVTT(result, language: target), verified(vtt, target: target) { return vtt }
+                } catch Failure.limited { throw Failure.limited }
+                catch { try Task.checkCancellation() }
+            }
         }
         try Task.checkCancellation()
         let html = try await read(watch, session: session)
         let url = try translationURL(html: html, source: source.languageCode, target: target)
-        let vtt = try await read(url, session: session, referer: watch)
+        let vtt = try await YouTubeTimedTranscript.fetch(from: url, language: target, session: session, referer: watch)
         // The direct URL comes from YouTube's translatable track list and the selected target.
         guard verified(vtt, target: target) else { throw Failure.invalidCaption }
         return vtt

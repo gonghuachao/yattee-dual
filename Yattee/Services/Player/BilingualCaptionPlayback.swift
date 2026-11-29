@@ -75,11 +75,21 @@ final class BilingualCaptionPlayback {
         if pair.secondary.isYouTubeTranslation {
             secondary = try await YouTubeTranslatedCaptions.fetch(videoID: pair.videoID, source: pair.source, target: pair.secondary.languageCode)
         } else {
-            secondary = try await YouTubeTranslatedCaptions.read(pair.secondary.url.absoluteURL, session: session)
+            secondary = try await readCaption(pair.secondary, session: session)
         }
         guard let primary = pair.primary else { return (secondary, "vtt") }
         try Task.checkCancellation()
-        let original = try await YouTubeTranslatedCaptions.read(primary.url.absoluteURL, session: session)
+        let original = try await readCaption(primary, session: session)
         return (try BilingualSubtitleDocument.render(primary: original, secondary: secondary), "ass")
     }
+
+    private nonisolated static func readCaption(_ caption: Caption, session: URLSession) async throws -> String {
+        let text = try await YouTubeTranslatedCaptions.read(caption.url.absoluteURL, session: session)
+        // Preserve the other formats supported by the native player, including local SRT.
+        if YouTubeTimedTranscript.isTranscriptXML(text) {
+            return try YouTubeTimedTranscript.webVTT(text, language: caption.languageCode)
+        }
+        return text
+    }
+
 }

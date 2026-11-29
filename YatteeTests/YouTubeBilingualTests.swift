@@ -24,6 +24,26 @@ struct YouTubeBilingualTests {
         let html = #"<script>var ytInitialPlayerResponse = {"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"languageCode":"en","baseUrl":"https://www.youtube.com/api/timedtext?s=a%2Bb&fmt=json3","isTranslatable":true}],"translationLanguages":[{"languageCode":"zh-Hans"}]}}};</script>"#
         let url = try YouTubeTranslatedCaptions.translationURL(html: html, source: "en", target: "zh-Hans")
         #expect(url.absoluteString == "https://www.youtube.com/api/timedtext?s=a%2Bb&tlang=zh-Hans&fmt=vtt")
+        let xmlURL = try YouTubeTranslatedCaptions.translationURL(html: html.replacingOccurrences(of: "fmt=json3", with: "fmt=srv1"), source: "en", target: "zh-Hans")
+        #expect(xmlURL.absoluteString == "https://www.youtube.com/api/timedtext?s=a%2Bb&tlang=zh-Hans&fmt=srv1")
+    }
+
+    @Test func usesPublishedSimplifiedTrackEvenIfTheBackendOnlyListedEnglish() throws {
+        let html = #"<script>var ytInitialPlayerResponse = {"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"languageCode":"zh-Hans","baseUrl":"https://www.youtube.com/api/timedtext?v=example&lang=zh-Hans"}]}}};</script>"#
+        let url = try YouTubeTranslatedCaptions.translationURL(html: html, source: "en", target: "zh-Hans")
+        #expect(!url.absoluteString.contains("tlang="))
+        #expect(url.absoluteString.contains("lang=zh-Hans"))
+    }
+
+    @Test func decodesTimedTranscriptWithoutMislabelingEnglish() throws {
+        let xml = #"<transcript><text start="1.5" dur="2">咖啡 &amp;amp; 牛奶</text></transcript>"#
+        let vtt = try YouTubeTimedTranscript.webVTT(xml, language: "zh-Hans")
+        let cues = BilingualSubtitleDocument.cues(vtt)
+        #expect(cues.map(\.text) == ["咖啡 & 牛奶"])
+        #expect(cues.first?.start == 150 && cues.first?.end == 350)
+        #expect(YouTubeTranslatedCaptions.verified(vtt, target: "zh-Hans"))
+        let ignored = try YouTubeTimedTranscript.webVTT(xml.replacingOccurrences(of: "咖啡 &amp;amp; 牛奶", with: "Coffee"), language: "zh-Hans")
+        #expect(!YouTubeTranslatedCaptions.verified(ignored, target: "zh-Hans"))
     }
 
     @MainActor @Test func nativeFrameHasYellowOverWhiteAtBottom() async throws {
