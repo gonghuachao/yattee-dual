@@ -225,7 +225,7 @@ struct ViewportSubtitleTests {
         var added = false
         while ContinuousClock.now < deadline {
             if !added, let tracks = await client.getStringAsync("track-list"),
-               MPVClient.parseTrackList(tracks).contains(where: { $0.type == .video }) {
+               MPVClient.parseTrackList(json: tracks).contains(where: { $0.type == .video }) {
                 client.addSubtitleAsync(file)
                 client.play()
                 added = true

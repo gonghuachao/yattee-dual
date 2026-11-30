@@ -229,6 +229,13 @@ jobs:
           xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/OfflineMediaWithoutEnglishTests -only-testing:YatteeTests/ViewportSubtitleTests -resultBundlePath "$RUNNER_TEMP/home-download.xcresult" -quiet
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/home-download.xcresult" | jq -e '.passedTests >= 7 and .failedTests == 0'
 
+      - name: Show failed iPad assertions
+        if: failure()
+        run: |
+          if test -d "$RUNNER_TEMP/home-download.xcresult"; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/home-download.xcresult"
+          fi
+
   safari-import:
     if: inputs.playback_only != true && inputs.home_download_check != true
     runs-on: xcode-27
