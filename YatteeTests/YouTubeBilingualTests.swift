@@ -272,6 +272,87 @@ private func coldBrewSource() async -> URL {
     }
 }
 
+@Suite("iPad offline playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeOfflinePlaybackTests {
+    @MainActor @Test
+    func downloadColdBrewThenPlayLocally() async throws {
+        let app = AppEnvironment.shared
+        let instance = Instance(type: .invidious, url: await coldBrewSource())
+        let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold Brew")
+        let manager = app.downloadManager
+        defer { app.playerService.stop() }
+        try await manager.autoEnqueue(card.video, preferredQuality: .sd360p, preferredAudioLanguage: "en",
+            preferredSubtitlesLanguage: nil, includeSubtitles: true, contentService: app.contentService,
+            instance: instance)
+        let deadline = Date().addingTimeInterval(240)
+        while Date() < deadline {
+            if let download = manager.download(for: card.video.id) {
+                try #require(download.status != .failed, "Download failed: \(download.error ?? "")")
+                if download.status == .completed {
+                    let files = try #require(manager.videoAndStream(for: download))
+                    let captions = try #require(files.captionURL)
+                    try #require(files.stream.url.isFileURL && (files.audioStream?.url.isFileURL ?? true) && captions.isFileURL)
+                    let text = try String(contentsOf: captions, encoding: .utf8)
+                    try #require(text.contains(#"\c&H00FFFF&"#) && text.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
+                    let player = app.playerService
+                    // Reproduce a download selected while its old online player is
+                    // stalled. Disable the configured video sources during playback.
+                    let instances = app.instancesManager.instances.filter(\.isEnabled)
+                    for source in instances { app.instancesManager.toggleEnabled(source) }
+                    let previousResume = app.settingsManager.resumeAction
+                    defer {
+                        app.settingsManager.resumeAction = previousResume
+                        for source in instances { app.instancesManager.toggleEnabled(source) }
+                    }
+                    app.settingsManager.resumeAction = .startFromBeginning
+                    player.stop()
+                    player.state.setCurrentVideo(card.video, stream: .init(url: URL(string: "https://offline.invalid/video")!, format: "mp4"))
+                    player.state.setPlaybackState(.buffering)
+                    app.navigationCoordinator.isPlayerExpanded = false
+                    ExpandedPlayerWindowManager.shared.hide(animated: false)
+                    app.navigationCoordinator.router.popToRoot(.home)
+                    app.navigationCoordinator.router.select(.home)
+                    app.navigationCoordinator.navigate(to: .downloads)
+                    let tapRequest = URL.documentsDirectory.appendingPathComponent("tap-completed-download")
+                    try Data(download.id.uuidString.utf8).write(to: tapRequest, options: .atomic)
+                    let opened = URL.documentsDirectory.appendingPathComponent("offline-source-opened")
+                    var openedLocal = false
+                    var sought = false
+                    let playback = Date().addingTimeInterval(75)
+                    while Date() < playback {
+                        if !openedLocal, player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL {
+                            try Data("opened".utf8).write(to: opened, options: .atomic)
+                            openedLocal = true
+                        }
+                        if !sought, player.state.playbackState == .playing,
+                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
+                           player.state.currentTime > 0.2 {
+                            await player.seek(to: 340)
+                            sought = true
+                        }
+                        if sought, player.state.currentTime > 340.1,
+                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
+                           player.state.currentAudioStream?.url.standardizedFileURL == files.audioStream?.url.standardizedFileURL,
+                           player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == captions.path || $0.externalFilename == captions.absoluteString) }) {
+                            player.stop()
+                            manager.saveDownloadsImmediately()
+                            try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("offline-verified"))
+                            return
+                        }
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                    let state = player.state
+                    let selectedTracks = player.embeddedTracks.filter(\.isSelected).map { $0.externalFilename.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "embedded" }
+                    print("Offline diagnostic: state=\(state.playbackState), position=\(state.currentTime), sought=\(sought), video=\(state.currentStream?.url.lastPathComponent ?? "nil") expected=\(files.stream.url.lastPathComponent), audio=\(state.currentAudioStream?.url.lastPathComponent ?? "nil") expected=\(files.audioStream?.url.lastPathComponent ?? "nil"), selected=\(selectedTracks), expected subtitle=\(captions.lastPathComponent)")
+                    Issue.record("Local playback failed to advance with its saved bilingual track: \(player.state.errorMessage ?? "no player error")")
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        Issue.record("Bilingual download never reached completion")
+    }
+}
+
 @Suite("iPad live playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeLivePlaybackTests {
     @MainActor @Test
     func coldBrewRecommendationShowsBilingualCaptions() async throws {
@@ -290,7 +371,7 @@ private func coldBrewSource() async -> URL {
             if !navigation.youtubeRecommendations.replace(with: saved) { navigation.youtubeRecommendations.clear() }
         }
         let imported = try JSONEncoder().encode([card])
-        try #require(navigation.youtubeRecommendations.replace(with: imported))
+        try #require(navigation.youtubeRecommendations.replace(with: imported, fromSafari: true))
         navigation.isPlayerExpanded = false
         navigation.router.popToRoot(.home)
         navigation.router.select(.home)
@@ -413,85 +494,6 @@ private func coldBrewSource() async -> URL {
         let proof = "\(ProcessInfo.processInfo.processIdentifier) \(player.state.currentTime)"
         try Data(proof.utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-last-position"))
         try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("long-seek-reopen-verified"))
-    }
-
-    @MainActor @Test
-    func downloadColdBrewThenPlayLocally() async throws {
-        let app = AppEnvironment.shared
-        let instance = Instance(type: .invidious, url: await coldBrewSource())
-        let card = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold Brew")
-        let manager = app.downloadManager
-        defer { app.playerService.stop() }
-        try await manager.autoEnqueue(card.video, preferredQuality: .sd360p, preferredAudioLanguage: "en",
-            preferredSubtitlesLanguage: nil, includeSubtitles: true, contentService: app.contentService,
-            instance: instance)
-        let deadline = Date().addingTimeInterval(240)
-        while Date() < deadline {
-            if let download = manager.download(for: card.video.id) {
-                try #require(download.status != .failed, "Download failed: \(download.error ?? "")")
-                if download.status == .completed {
-                    let files = try #require(manager.videoAndStream(for: download))
-                    let captions = try #require(files.captionURL)
-                    try #require(files.stream.url.isFileURL && (files.audioStream?.url.isFileURL ?? true) && captions.isFileURL)
-                    let text = try String(contentsOf: captions, encoding: .utf8)
-                    try #require(text.contains(#"\c&H00FFFF&"#) && text.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
-                    let player = app.playerService
-                    // Reproduce a download selected while its old online player is
-                    // stalled. Disable the configured video sources during playback.
-                    let instances = app.instancesManager.instances.filter(\.isEnabled)
-                    for source in instances { app.instancesManager.toggleEnabled(source) }
-                    let previousResume = app.settingsManager.resumeAction
-                    defer {
-                        app.settingsManager.resumeAction = previousResume
-                        for source in instances { app.instancesManager.toggleEnabled(source) }
-                    }
-                    app.settingsManager.resumeAction = .startFromBeginning
-                    player.stop()
-                    player.state.setCurrentVideo(card.video, stream: .init(url: URL(string: "https://offline.invalid/video")!, format: "mp4"))
-                    player.state.setPlaybackState(.buffering)
-                    app.navigationCoordinator.isPlayerExpanded = false
-                    ExpandedPlayerWindowManager.shared.hide(animated: false)
-                    app.navigationCoordinator.router.popToRoot(.home)
-                    app.navigationCoordinator.router.select(.home)
-                    app.navigationCoordinator.navigate(to: .downloads)
-                    let tapRequest = URL.documentsDirectory.appendingPathComponent("tap-completed-download")
-                    try Data(download.id.uuidString.utf8).write(to: tapRequest, options: .atomic)
-                    let opened = URL.documentsDirectory.appendingPathComponent("offline-source-opened")
-                    var openedLocal = false
-                    var sought = false
-                    let playback = Date().addingTimeInterval(75)
-                    while Date() < playback {
-                        if !openedLocal, player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL {
-                            try Data("opened".utf8).write(to: opened, options: .atomic)
-                            openedLocal = true
-                        }
-                        if !sought, player.state.playbackState == .playing,
-                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
-                           player.state.currentTime > 0.2 {
-                            await player.seek(to: 340)
-                            sought = true
-                        }
-                        if sought, player.state.currentTime > 340.1,
-                           player.state.currentStream?.url.standardizedFileURL == files.stream.url.standardizedFileURL,
-                           player.state.currentAudioStream?.url.standardizedFileURL == files.audioStream?.url.standardizedFileURL,
-                           player.embeddedTracks.contains(where: { $0.isSelected && ($0.externalFilename == captions.path || $0.externalFilename == captions.absoluteString) }) {
-                            player.stop()
-                            manager.saveDownloadsImmediately()
-                            try Data("verified".utf8).write(to: URL.documentsDirectory.appendingPathComponent("offline-verified"))
-                            return
-                        }
-                        try await Task.sleep(for: .milliseconds(150))
-                    }
-                    let state = player.state
-                    let selectedTracks = player.embeddedTracks.filter(\.isSelected).map { $0.externalFilename.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "embedded" }
-                    print("Offline diagnostic: state=\(state.playbackState), position=\(state.currentTime), sought=\(sought), video=\(state.currentStream?.url.lastPathComponent ?? "nil") expected=\(files.stream.url.lastPathComponent), audio=\(state.currentAudioStream?.url.lastPathComponent ?? "nil") expected=\(files.audioStream?.url.lastPathComponent ?? "nil"), selected=\(selectedTracks), expected subtitle=\(captions.lastPathComponent)")
-                    Issue.record("Local playback failed to advance with its saved bilingual track: \(player.state.errorMessage ?? "no player error")")
-                    return
-                }
-            }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        Issue.record("Bilingual download never reached completion")
     }
 
     @MainActor @Test func editedPlaylistAdvancesWithLocalCaptions() async throws {

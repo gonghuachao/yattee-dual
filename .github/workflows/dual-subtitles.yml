@@ -111,19 +111,30 @@ jobs:
           test "$#" -eq 1 && test -f "$1"
           echo "IPAD_TEST_PLAN=$1" >> "$GITHUB_ENV"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
-      - name: Tap the recommendation, seek and reopen, download and play offline
+      - name: Open a completed ordinary download and verify local bilingual playback
         if: matrix.platform == 'iPad-simulator'
         run: |
-          bash scripts/tap-cold-brew.sh &
+          python3 -B scripts/ipad_playback_input.py offline &
           tap_pid=$!
           trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
-          bash scripts/wait-for-ipad-input.sh taps "$tap_pid"
-          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
+          bash scripts/wait-for-ipad-input.sh offline "$tap_pid"
+          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeOfflinePlaybackTests
+          wait "$tap_pid"
           container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
-          for proof in cold-brew-verified long-seek-reopen-verified offline-verified ordered-playback-verified; do
+          test "$(cat "$container/Documents/offline-verified")" = verified
+      - name: Open the imported recommendation, seek, reopen and play the ordered list
+        if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
+        run: |
+          python3 -B scripts/ipad_playback_input.py online &
+          tap_pid=$!
+          trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
+          bash scripts/wait-for-ipad-input.sh online "$tap_pid"
+          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeLivePlaybackTests
+          wait "$tap_pid"
+          container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
+          for proof in cold-brew-verified long-seek-reopen-verified ordered-playback-verified; do
             test "$(cat "$container/Documents/$proof")" = verified
           done
-          wait "$tap_pid"
       - name: Relaunch the app and check the saved position and active subtitles
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: |
@@ -175,7 +186,7 @@ jobs:
       - name: Run iPad regression tests
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: |
-          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -skip-testing:YatteeTests/YouTubeLivePlaybackTests -skip-testing:YatteeTests/YouTubeAppRelaunchTests -skip-testing:YatteeTests/YouTubeSystemPlaybackTests -skip-testing:YatteeTests/YouTubeQueueInteractionTests -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
+          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -skip-testing:YatteeTests/YouTubeLivePlaybackTests -skip-testing:YatteeTests/YouTubeOfflinePlaybackTests -skip-testing:YatteeTests/YouTubeAppRelaunchTests -skip-testing:YatteeTests/YouTubeSystemPlaybackTests -skip-testing:YatteeTests/YouTubeQueueInteractionTests -resultBundlePath "$RUNNER_TEMP/ipad-tests.xcresult"
       - name: Report iPad test results
         if: always() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ipad-tests.xcresult"
@@ -239,6 +250,8 @@ jobs:
         run: python3 scripts/check-safari-share.py
       - name: Save the ordered playlist handed off by the Safari extension
         run: bash scripts/check-safari-playlist.sh
+      - name: Create a topic in the sidebar
+        run: CHECK_TOPIC_SIDEBAR=1 python3 scripts/check-safari-share.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

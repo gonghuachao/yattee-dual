@@ -216,6 +216,10 @@ def tap_download(driver, request):
     driver.wait_for("offline-verified", 25)
 
 
+def tap_offline(driver):
+    tap_download(driver, driver.wait_for("tap-completed-download", 360))
+
+
 def tap_videos(driver):
     # The cue and shelf are in this hosted process. Start listening to its
     # Documents immediately after the fresh marker resolves, before the tap.
@@ -237,7 +241,10 @@ def tap_videos(driver):
     preview.start()
     try:
         driver.send("tap", "--label", "The Cold Brew Recipe You Should Be Making", "--wait-timeout", "15", "--tap-style", "simulator")
-        tap_download(driver, driver.wait_for("tap-completed-download", 720))
+        if driver.mode == "taps":
+            tap_download(driver, driver.wait_for("tap-completed-download", 720))
+        else:
+            driver.wait_for("cold-brew-verified", 120)
     finally:
         stop.set()
         preview.join(timeout=42)
@@ -257,7 +264,7 @@ def press_home(driver):
 def run(mode):
     driver = SimulatorInput(mode)
     with driver.session():
-        {"queue": drag_queue, "taps": tap_videos, "home": press_home}[mode](driver)
+        {"queue": drag_queue, "taps": tap_videos, "online": tap_videos, "offline": tap_offline, "home": press_home}[mode](driver)
 
 
 if __name__ == "__main__":

@@ -425,17 +425,24 @@ def check_topic_sidebar():
         time.sleep(.8)
     else:
         raise RuntimeError("Add topic missing from iPad sidebar")
-    requested="Field composition"
+    requested="Optics"
     subprocess.run(["xcrun", "simctl", "pbcopy", sim], input=requested, text=True, check=True, timeout=20)
     for _ in range(4):
         node=field(nodes)
         if not node: raise RuntimeError("Missing topic name field")
         tap(node,"Focus topic name")
         time.sleep(.4)
-        # Select all before retrying so a delayed receipt cannot duplicate text.
-        axe("key-combo","--modifiers","227","--key","4")
-        # Paste a complete value: individual synthetic keystrokes can be dropped.
-        axe("key-combo","--modifiers","227","--key","25")
+        # The iPad keyboard exposes a real Paste button when the field is focused.
+        keyboard = screen()
+        paste = find(keyboard, "assistantPaste:forEvent:", "Paste")
+        if paste:
+            tap(paste, "Paste topic name")
+            consent = wait_screen(lambda ns: find(ns, "Allow Paste") or any(
+                n.get("AXValue") == requested for n in ns), 4)
+            allow = find(consent, "Allow Paste")
+            if allow: tap(allow)
+        else:
+            axe("type", requested)
         nodes=wait_screen(lambda ns: any(n.get("AXValue")==requested or n.get("AXLabel")==requested for n in ns),6)
         if nodes: break
         nodes=screen()
@@ -449,8 +456,11 @@ def check_topic_sidebar():
 
 if __name__=="__main__":
     try:
-        run()
-        check_topic_sidebar()
+        if os.environ.get("CHECK_TOPIC_SIDEBAR"):
+            start_broker()
+            check_topic_sidebar()
+        else:
+            run()
     except Exception:
         try:
             screen()
