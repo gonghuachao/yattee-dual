@@ -14,6 +14,7 @@ enum OfflineBilingualCaptions {
     }
 
     static func prepare(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool,
+                        model: CaptionTranslationModel = .sonnet, cache: GoogleCaptionCache? = .shared,
                         background: BilingualSubtitleBackground = .perLine, requireBilingual: Bool = false) async throws -> Prepared? {
         try Task.checkCancellation()
         let published = captions.filter { !$0.isTranslation }
@@ -40,7 +41,7 @@ enum OfflineBilingualCaptions {
             if caption == english {
                 do {
                     let document = try await bilingual(original: original, english: caption, chinese: chinese,
-                                                       session: session, videoID: videoID, useSonnet: useSonnet, background: background)
+                                                       session: session, videoID: videoID, model: useSonnet ? model : nil, cache: cache, background: background)
                     try Task.checkCancellation()
                     return .bilingual(document)
                 } catch {
@@ -67,20 +68,28 @@ enum OfflineBilingualCaptions {
     }
 
     private static func bilingual(original: String, english: Caption, chinese: Caption?, session: URLSession, videoID: String,
-                                  useSonnet: Bool, background: BilingualSubtitleBackground) async throws -> String {
-        if !useSonnet, let chinese,
+                                  model: CaptionTranslationModel?, cache: GoogleCaptionCache?, background: BilingualSubtitleBackground) async throws -> String {
+        if model == nil, let chinese,
            let subtitle = try? await read(chinese, session: session), YouTubeTranslatedCaptions.verified(subtitle, target: "zh-Hans") {
             return try BilingualSubtitleDocument.render(primary: original, secondary: subtitle, background: background)
         }
-        if !useSonnet, let chinese = try? await YouTubeTranslatedCaptions.fetch(videoID: videoID, source: english, target: "zh-Hans") {
+        if model == nil, let chinese = try? await YouTubeTranslatedCaptions.fetch(videoID: videoID, source: english, target: "zh-Hans") {
             return try BilingualSubtitleDocument.render(primary: original, secondary: chinese, background: background)
         }
         try Task.checkCancellation()
         let cues = GoogleSubtitleTranslation.phrases(original)
         guard !cues.isEmpty else { throw DownloadError.downloadFailed(String(localized: "offline.noEnglish")) }
-        let translated = try await translateBatches(cues) { batch in
-            if useSonnet { return try await SonnetSubtitleTranslation.translate(batch, session: session) }
-            return try await GoogleSubtitleTranslation.translate(batch, session: session)
+        let translated: [BilingualSubtitleDocument.Cue]
+        if let model {
+            let key = model.cacheKey(videoID: videoID, source: english, target: "zh-Hans")
+            let window = GoogleCaptionWindow(key: key, cache: cache, source: { original }, translate: { batch in
+                try await SonnetSubtitleTranslation.translate(batch, model: model, session: session)
+            })
+            translated = try await window.complete(cues: cues)
+        } else {
+            translated = try await translateBatches(cues) { batch in
+                try await GoogleSubtitleTranslation.translate(batch, session: session)
+            }
         }
         return try BilingualSubtitleDocument.render(primary: cues, secondary: translated, background: background)
     }

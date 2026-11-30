@@ -21,6 +21,11 @@ enum BilingualSubtitleBackground: String, CaseIterable, Codable, Sendable {
 
 struct DualSubtitlePreferences: Codable, Hashable, Sendable {
     var useSonnet: Bool? // Missing in preferences saved before Sonnet support.
+    var storedClaudeModel: CaptionTranslationModel?
+    var claudeModel: CaptionTranslationModel {
+        get { storedClaudeModel ?? .sonnet }
+        set { storedClaudeModel = newValue }
+    }
     var storedBackground: BilingualSubtitleBackground? // Older saved settings have no background choice.
     var background: BilingualSubtitleBackground {
         get { storedBackground ?? .perLine }

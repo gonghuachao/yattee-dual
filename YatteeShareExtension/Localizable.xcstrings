@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "safari.selectFewer": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"This selection is too large to share. Select fewer videos and tap Next."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这次分享的内容过大。请少选几个视频，再点“下一步”。"}}}},
     "safari.close": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Close"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭"}}}},
     "safari.waitForHome": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"In Safari, open youtube.com and wait for video cards to appear. Use the Safari toolbar’s Share button on that page to select videos."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"请在 Safari 打开 youtube.com，等首页出现视频卡片，再点 Safari 工具栏的分享按钮选择视频。"}}}},
     "safari.continueInApp": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue in Yattee Dual"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在 Yattee Dual 中继续"}}}},

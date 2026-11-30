@@ -63,6 +63,7 @@ struct PersonalYouTubeHome: UIViewControllerRepresentable {
 
 struct PersonalYouTubeHomeModifier: ViewModifier {
     @Environment(\.appEnvironment) private var environment
+    @State private var pendingQueue: RecommendationQueue?
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad, let environment {
             @Bindable var navigation = environment.navigationCoordinator
@@ -71,6 +72,11 @@ struct PersonalYouTubeHomeModifier: ViewModifier {
                     Button(String(localized: "common.ok")) {}
                 }
                 .fullScreenCover(isPresented: $navigation.personalHomePresented, onDismiss: {
+                    if let queue = pendingQueue {
+                        pendingQueue = nil
+                        queue.start(in: environment)
+                        return
+                    }
                     guard let action = navigation.personalHomePlayback else { return }
                     navigation.personalHomePlayback = nil
                     if case .play(let url, let time) = action {
@@ -80,8 +86,10 @@ struct PersonalYouTubeHomeModifier: ViewModifier {
                     PersonalYouTubeHome(close: { navigation.personalHomePresented = false },
                                         play: { _ = navigation.playFromPersonalHome($0) })
                         .ignoresSafeArea()
-                        .sheet(item: $navigation.safariPlaylistDraft) { draft in
-                            RecommendationPlaylistEditor(app: environment, videos: draft.rows.map(\.video), returnToFeed: true)
+                        .sheet(item: $navigation.safariPlaylistDraft, onDismiss: {
+                            if pendingQueue != nil { navigation.personalHomePresented = false }
+                        }) { draft in
+                            RecommendationPlaylistEditor(app: environment, videos: draft.rows.map(\.video), returnToFeed: true) { pendingQueue = $0 }
                         }
                 }
         } else {

@@ -916,11 +916,17 @@ extension QualitySelectorView {
                 Text("settings.subtitles.dual.secondary").font(.headline)
                     .onAppear { hasSonnetKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account) != nil }
                 if hasSonnetKey, let settings = appEnvironment?.settingsManager {
-                    Toggle("captions.sonnet.toggle", isOn: Binding(get: { settings.dualSubtitlePreferences.useSonnet == true },
+                    Toggle("captions.claude.toggle", isOn: Binding(get: { settings.dualSubtitlePreferences.useSonnet == true },
                         set: { value in
                             settings.dualSubtitlePreferences.useSonnet = value
                             player.applySubtitlePreferences()
                         }))
+                    if settings.dualSubtitlePreferences.useSonnet == true {
+                        CaptionModelPicker(selection: Binding(get: { settings.dualSubtitlePreferences.claudeModel }, set: {
+                            settings.dualSubtitlePreferences.claudeModel = $0
+                            player.applySubtitlePreferences()
+                        }))
+                    }
                 }
                 CaptionRowView(caption: nil, isSelected: player.secondaryCaption == nil, isPreferred: false) {
                     player.selectSecondaryCaption(nil)

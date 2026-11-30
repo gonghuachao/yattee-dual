@@ -94,8 +94,8 @@ final class PlayerService {
             options.append(.youtubeTranslation(target: target))
             if DualSubtitlePreferences.languageKey(source.languageCode) == "en",
                DualSubtitlePreferences.languageKey(target) == "zh-Hans" {
-                if settingsManager?.dualSubtitlePreferences.useSonnet == true {
-                    options.insert(.sonnetTranslation(target: target), at: 0)
+                if let preferences = settingsManager?.dualSubtitlePreferences, preferences.useSonnet == true {
+                    options.insert(.claudeTranslation(target: target, model: preferences.claudeModel), at: 0)
                 }
                 options.append(.googleTranslation(target: target))
             }
@@ -741,6 +741,7 @@ final class PlayerService {
     ///   already ended (100% was saved in `backendDidFinishPlaying`).
     func pause(saveProgress shouldSaveProgress: Bool = true) {
         sleepPreventionService.allowSleep()
+        bilingualPlayback.pauseMeteredWork()
         currentBackend?.pause()
         state.setPlaybackState(.paused)
         if shouldSaveProgress {
@@ -859,7 +860,7 @@ final class PlayerService {
     ///   - showLoading: If true, show loading state during seek (e.g., for early SponsorBlock skips)
     func seek(to time: TimeInterval, showLoading: Bool = false) async {
         state.isSeeking = true
-        bilingualPlayback.follow(time)
+        bilingualPlayback.follow(time, isPlaying: state.playbackState == .playing, seeking: true)
         await currentBackend?.seek(to: time, showLoading: showLoading)
         state.isSeeking = false
         state.currentTime = time
@@ -869,7 +870,7 @@ final class PlayerService {
     func seekForward(by seconds: TimeInterval = 10) {
         state.isSeeking = true
         let newTime = state.currentTime + seconds
-        bilingualPlayback.follow(newTime)
+        bilingualPlayback.follow(newTime, isPlaying: state.playbackState == .playing, seeking: true)
         Task {
             await currentBackend?.seek(to: newTime, showLoading: false)
             state.isSeeking = false
@@ -880,7 +881,7 @@ final class PlayerService {
     func seekBackward(by seconds: TimeInterval = 10) {
         state.isSeeking = true
         let newTime = max(state.currentTime - seconds, 0)
-        bilingualPlayback.follow(newTime)
+        bilingualPlayback.follow(newTime, isPlaying: state.playbackState == .playing, seeking: true)
         Task {
             await currentBackend?.seek(to: newTime, showLoading: false)
             state.isSeeking = false
@@ -1634,7 +1635,7 @@ final class PlayerService {
                 currentCaption = DualSubtitlePreferences.match(preferences.primaryLanguage, in: availableCaptions)
             }
             if automaticallySelectedSecondary {
-                secondaryCaption = secondaryCaptionOptions.first(where: { $0.isSonnetTranslation })
+                secondaryCaption = secondaryCaptionOptions.first(where: { $0.claudeModel != nil })
                     ?? DualSubtitlePreferences.match(preferences.secondaryLanguage, in: secondaryCaptionOptions)
             }
             applyCurrentSubtitlePair(position: initialPosition)
@@ -1688,7 +1689,7 @@ final class PlayerService {
                 DualSubtitlePreferences.languageKey(source.languageCode) == "en" && DualSubtitlePreferences.languageKey(secondaryCaption.languageCode) == "zh-Hans"
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source, hasGoogleFallback: hasFallback)
         } else { request = nil }
-        bilingualPlayback.update(request, position: position ?? state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false,
+        bilingualPlayback.update(request, position: position ?? state.currentTime, isPlaying: position != nil || state.playbackState == .playing, cacheAllowed: settingsManager?.incognitoModeEnabled == false,
                                  background: settingsManager?.dualSubtitlePreferences.background ?? .perLine, canvasWidth: mpv.subtitleCanvasWidth, onFailure: { [weak self] message in
             guard let self else { return }
             if automaticallySelectedSecondary, secondaryCaption?.url.host == "secondary",
@@ -3316,7 +3317,7 @@ extension PlayerService: PlayerBackendDelegate {
         guard loadingVideoID == nil else { return }
 
         state.currentTime = time
-        if !state.isSeeking { bilingualPlayback.follow(time) }
+        if !state.isSeeking { bilingualPlayback.follow(time, isPlaying: state.playbackState == .playing) }
         delegate?.playerService(self, didUpdateTime: time)
         checkSponsorBlockSegments(at: time)
 
@@ -3355,6 +3356,7 @@ extension PlayerService: PlayerBackendDelegate {
             loadingVideoID = nil
         }
 
+        if playbackState == .paused, state.playbackState == .playing { bilingualPlayback.pauseMeteredWork() }
         state.setPlaybackState(playbackState)
         delegate?.playerService(self, didChangeState: playbackState)
     }

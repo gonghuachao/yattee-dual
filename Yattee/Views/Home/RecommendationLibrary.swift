@@ -88,39 +88,60 @@ struct SafariPlaylistDraft: Identifiable {
     let rows: [YouTubeRecommendation]
 }
 
+struct RecommendationQueue {
+    let videos: [Video]
+    var sourceLabel: String?
+
+    @MainActor func start(in app: AppEnvironment) {
+        for video in videos { app.instancesManager.prepareTopicPlayback(for: video) }
+        app.playerService.state.queueMode = .normal
+        app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: sourceLabel)
+    }
+}
+
 struct RecommendationPlaylistEditor: View {
     let app: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State var videos: [Video]
     var returnToFeed = false
+    let playOnDismiss: (RecommendationQueue) -> Void
     @State private var title = ""
     @State private var destination: UUID?
     @State private var playlists: [LocalPlaylist] = []
     var body: some View {
         NavigationStack {
             List {
-                Picker("library.playlistDestination", selection: $destination) {
-                    Text("library.newPlaylist").tag(nil as UUID?)
-                    ForEach(playlists, id: \.id) { playlist in
-                        Text(verbatim: playlist.title).tag(Optional(playlist.id))
-                    }
+                Button {
+                    playOnDismiss(RecommendationQueue(videos: videos))
+                    dismiss()
+                } label: {
+                    Label("library.playQueue", systemImage: "play.fill")
                 }
-                if destination == nil {
-                    TextField(String(localized: "library.playlistName"), text: $title)
+                .disabled(videos.isEmpty || !app.queueManager.isQueueEnabled)
+                DisclosureGroup("library.saveOptions") {
+                    Picker("library.playlistDestination", selection: $destination) {
+                        Text("library.newPlaylist").tag(nil as UUID?)
+                        ForEach(playlists, id: \.id) { playlist in
+                            Text(verbatim: playlist.title).tag(Optional(playlist.id))
+                        }
+                    }
+                    if destination == nil {
+                        TextField(String(localized: "library.playlistName"), text: $title)
+                    }
+                    if !returnToFeed {
+                        Button(String(localized: "library.savePlay")) { save(play: true) }
+                            .disabled(videos.isEmpty || !app.queueManager.isQueueEnabled)
+                    }
                 }
                 Section {
                     ForEach(videos) { video in Text(verbatim: video.title) }
                         .onMove { videos.move(fromOffsets: $0, toOffset: $1) }
                         .onDelete { videos.remove(atOffsets: $0) }
                 }
-                if !returnToFeed {
-                    Button(String(localized: "library.savePlay")) { save(play: true) }
-                        .disabled(videos.isEmpty || !app.queueManager.isQueueEnabled)
-                }
             }
             .environment(\.editMode, .constant(.active))
             .onAppear { playlists = app.dataManager.playlists() }
-            .navigationTitle(Text("library.create"))
+            .navigationTitle(Text("library.arrange"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(String(localized: "common.save")) { save(play: false) }.disabled(videos.isEmpty) }
@@ -143,12 +164,13 @@ struct RecommendationPlaylistEditor: View {
             playlist = data.createPlaylist(title: data.uniquePlaylistTitle(name.isEmpty ? String(localized: "library.newPlaylist") : name))
         }
         for video in videos { data.addToPlaylist(video, playlist: playlist) }
-        dismiss()
         if play {
-            app.playerService.state.queueMode = .normal
             app.settingsManager.queueAutoPlayNext = true
-            app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: playlist.title)
-        } else if returnToFeed {
+            playOnDismiss(RecommendationQueue(videos: videos, sourceLabel: playlist.title))
+        }
+        dismiss()
+        if play { return }
+        if returnToFeed {
             app.toastManager.showSuccess(playlist.title)
         } else { app.navigationCoordinator.router.push(.playlist(.local(playlist.id, title: playlist.title))) }
     }

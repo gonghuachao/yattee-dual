@@ -56,12 +56,26 @@ class ShareViewController: UIViewController {
     }
 
     private func sendRows(_ rows: [SharedRecommendation], host: String) {
-        guard let data = try? JSONEncoder().encode(Array(rows.prefix(28))), data.count <= 64_000 else { return }
+        guard let data = try? JSONEncoder().encode(rows), data.count <= 160_000 else {
+            showSelectionTooLarge()
+            return
+        }
         var components = URLComponents()
         components.scheme = "yattee-dual"
         components.host = host
         components.queryItems = [.init(name: "rows", value: String(decoding: data, as: UTF8.self))]
-        if let target = components.url { deliver(target, safariFallback: true) }
+        guard let target = components.url else {
+            showSelectionTooLarge()
+            return
+        }
+        deliver(target, safariFallback: true)
+    }
+
+    private func showSelectionTooLarge() {
+        let alert = UIAlertController(title: String(localized: "safari.selectForPlaylist"),
+                                      message: String(localized: "safari.selectFewer"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "safari.close"), style: .default))
+        present(alert, animated: true)
     }
 
     private func showRecommendations(_ rows: [SharedRecommendation]) {
@@ -231,7 +245,6 @@ private struct SafariRecommendationPicker: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(index == nil ? [] : .isSelected)
-                        .disabled(index == nil && picked.count >= 28)
                     }
                 }
             }

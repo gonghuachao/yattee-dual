@@ -28,6 +28,7 @@ struct YatteeApp: App {
     @State private var externalHomeImport: Data?
     @State private var confirmHomeImport = false
     @State private var externalPlaylistDraft: SafariPlaylistDraft?
+    @State private var pendingRecommendationQueue: RecommendationQueue?
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -103,8 +104,11 @@ struct YatteeApp: App {
                         }
                     }
                 }
-                .sheet(item: $externalPlaylistDraft) { draft in
-                    RecommendationPlaylistEditor(app: appEnvironment, videos: draft.rows.map(\.video))
+                .sheet(item: $externalPlaylistDraft, onDismiss: {
+                    pendingRecommendationQueue?.start(in: appEnvironment)
+                    pendingRecommendationQueue = nil
+                }) { draft in
+                    RecommendationPlaylistEditor(app: appEnvironment, videos: draft.rows.map(\.video)) { pendingRecommendationQueue = $0 }
                 }
                 #endif
                 .onOpenURL { url in

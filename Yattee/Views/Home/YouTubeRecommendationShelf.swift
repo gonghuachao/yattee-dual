@@ -9,18 +9,20 @@
 import Foundation
 import SwiftUI
 
-struct YouTubeRecommendation: Codable, Identifiable, Equatable {
+struct YouTubeRecommendation: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let title: String
 
-    static func decode(_ data: Data) -> [Self] {
-        guard data.count <= 64_000, let rows = try? JSONDecoder().decode([Self].self, from: data) else { return [] }
+    static let pageSize = 50
+
+    static func decode(_ data: Data, maxBytes: Int = 160_000) -> [Self] {
+        guard data.count <= maxBytes, let rows = try? JSONDecoder().decode([Self].self, from: data) else { return [] }
         var seen = Set<String>()
-        return rows.prefix(28).compactMap { item in
+        return rows.compactMap { item in
             guard item.id.utf8.count == 11, item.id.utf8.allSatisfy({
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
             }), !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  item.title.count <= 180, seen.insert(item.id).inserted else { return nil }
+                  item.title.count <= 180, item.title.utf8.count <= 720, seen.insert(item.id).inserted else { return nil }
             return item
         }
     }
@@ -29,42 +31,114 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable {
 @Observable @MainActor
 final class YouTubeRecommendationStore {
     private static let key = "personalYouTubeHomeRecommendations"
+    private static let remainderKey = "personalYouTubeHomeSafariRemainder"
     private static let safariKey = "personalYouTubeHomeFromSafari"
     private let defaults: UserDefaults
     private(set) var fromSafari: Bool
     private(set) var revision = 0
+    private(set) var feed: YouTubeHomeFeed?
+    private var safariRemainder: [YouTubeRecommendation]
+    var awaitingSafariPage = false
+    private(set) var lastAppendCount: Int?
     var revealAfterImport = false
     private(set) var rows: [YouTubeRecommendation]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         fromSafari = defaults.bool(forKey: Self.safariKey)
-        rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data())
+        safariRemainder = YouTubeRecommendation.decode(defaults.data(forKey: Self.remainderKey) ?? Data())
+        rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data(), maxBytes: 900_000)
     }
 
-    func replace(with data: Data, fromSafari: Bool = false) -> Bool {
+    func replace(with data: Data, fromSafari: Bool = false, feed: YouTubeHomeFeed? = nil) -> Bool {
         let imported = YouTubeRecommendation.decode(data)
-        guard !imported.isEmpty, let encoded = try? JSONEncoder().encode(imported) else { return false }
+        guard !imported.isEmpty else { return false }
+        if fromSafari, self.fromSafari, awaitingSafariPage {
+            awaitingSafariPage = false
+            let seen = Set(rows.map(\.id))
+            safariRemainder = imported.filter { !seen.contains($0.id) }
+            appendSafariPage()
+            return true
+        }
+        self.feed = feed
+        awaitingSafariPage = false
+        lastAppendCount = nil
         revision += 1
         self.fromSafari = fromSafari
         revealAfterImport = fromSafari
         defaults.set(fromSafari, forKey: Self.safariKey)
-        rows = imported
-        defaults.set(encoded, forKey: Self.key)
+        rows = fromSafari ? Array(imported.prefix(28)) : imported
+        safariRemainder = fromSafari ? Array(imported.dropFirst(28)) : []
+        persistRows()
         return true
     }
 
-    func refresh(with data: Data) -> Bool {
+    func refresh(with data: Data, feed: YouTubeHomeFeed? = nil) -> Bool {
         let incoming = YouTubeRecommendation.decode(data)
         // A partially hydrated Home should never evict a fuller saved page.
-        guard incoming.count >= min(rows.count, 12) else { return false }
-        return replace(with: data)
+        guard !incoming.isEmpty, incoming.count >= min(rows.count, 12) else { return false }
+        if !fromSafari, rows.count > 28, incoming.count < rows.count,
+           rows.prefix(incoming.count).map(\.id) == incoming.map(\.id) {
+            // The fresh page has the same beginning. Keep previously loaded continuations.
+            rows.replaceSubrange(0..<incoming.count, with: incoming)
+            self.feed = feed
+            lastAppendCount = nil
+            revision += 1
+            persistRows()
+            return true
+        }
+        return replace(with: data, feed: feed)
+    }
+
+    func continuationFeed() -> YouTubeHomeFeed {
+        if let feed { return feed }
+        let newFeed = YouTubeHomeFeed()
+        feed = newFeed
+        return newFeed
+    }
+
+    func requestSafariPage() {
+        if safariRemainder.isEmpty { awaitingSafariPage = true }
+        else { appendSafariPage() }
+    }
+
+    private func appendSafariPage() {
+        let next = Array(safariRemainder.prefix(YouTubeRecommendation.pageSize))
+        safariRemainder.removeFirst(next.count)
+        append(next)
+    }
+
+    func append(_ candidates: [YouTubeRecommendation]) {
+        var seen = Set(rows.map(\.id))
+        let previousCount = rows.count
+        for row in candidates where seen.insert(row.id).inserted {
+            rows.append(row)
+            if rows.count - previousCount == YouTubeRecommendation.pageSize { break }
+        }
+        lastAppendCount = rows.count - previousCount
+        revision += 1
+        persistRows()
+    }
+
+    private func persistRows() {
+        // Keep UserDefaults bounded on long sessions. All pages remain selectable in memory.
+        if safariRemainder.isEmpty {
+            defaults.removeObject(forKey: Self.remainderKey)
+        } else if let data = try? JSONEncoder().encode(safariRemainder) {
+            defaults.set(data, forKey: Self.remainderKey)
+        }
+        if let data = try? JSONEncoder().encode(Array(rows.prefix(1000))) { defaults.set(data, forKey: Self.key) }
     }
 
     func clear() {
         revision += 1
         fromSafari = false
+        awaitingSafariPage = false
+        lastAppendCount = nil
+        feed = nil
         revealAfterImport = false
+        safariRemainder = []
+        defaults.removeObject(forKey: Self.remainderKey)
         defaults.removeObject(forKey: Self.safariKey)
         rows = []
         defaults.removeObject(forKey: Self.key)
@@ -76,10 +150,12 @@ struct YouTubeRecommendationShelf: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("openPersonalYouTubeHomeOnLaunch") private var refreshOnOpen = true
     @State private var selecting = false
-    @State private var selectionSnapshot: [YouTubeRecommendation] = []
+    @State private var pageRequest: UUID?
+    @State private var pageMessage: LocalizedStringKey?
     @Environment(\.openURL) private var openURL
     @State private var picked: [YouTubeRecommendation] = []
     @State private var editingList = false
+    @State private var pendingQueue: RecommendationQueue?
     @State private var accountPage = false
     @State private var refreshID = 0
     @State private var lastAttempt: Date?
@@ -89,19 +165,20 @@ struct YouTubeRecommendationShelf: View {
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad, let environment, !environment.settingsManager.incognitoModeEnabled {
             let navigation = environment.navigationCoordinator
-            let rows = selecting ? selectionSnapshot : navigation.youtubeRecommendations.rows
+            let store = navigation.youtubeRecommendations
+            let rows = store.rows
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("home.youtube.recommendations").font(.headline)
                     Spacer()
                     if refreshing { ProgressView().controlSize(.small) }
                     if selecting {
-                        Button(String(localized: "common.cancel")) { selecting = false; picked = [] }
-                        Button(String(localized: "library.arrange")) { editingList = true }.disabled(picked.isEmpty)
+                        Button(String(localized: "common.cancel")) { endSelection(in: store) }
+                        Button(String(localized: "library.arrange")) { pageRequest = nil; editingList = true }.disabled(picked.isEmpty)
                     } else {
                         if !rows.isEmpty {
                             Button {
-                                selectionSnapshot = rows
+                                pageMessage = nil
                                 picked = []
                                 selecting = true
                             } label: {
@@ -174,6 +251,25 @@ struct YouTubeRecommendationShelf: View {
                         }
                     }
                 }
+                if selecting {
+                    Button {
+                        pageMessage = nil
+                        if store.fromSafari {
+                            store.requestSafariPage()
+                            if store.awaitingSafariPage { pageMessage = "home.youtube.continueSafari" }
+                        } else {
+                            pageRequest = UUID()
+                        }
+                    } label: {
+                        HStack {
+                            if pageRequest != nil { ProgressView().controlSize(.small) }
+                            Text("home.youtube.load50")
+                        }.frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(pageRequest != nil)
+                    if let pageMessage { Text(pageMessage).font(.footnote).foregroundStyle(.secondary) }
+                }
                 if refreshFailed { Text("home.youtube.refreshFailed").font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(.horizontal).padding(.bottom)
@@ -187,13 +283,34 @@ struct YouTubeRecommendationShelf: View {
                 refreshing = true
                 defer { refreshing = false }
                 let revision = navigation.youtubeRecommendations.revision
-                let data = await YouTubeHomeFeed().fetch(interactive: false)
+                let feed = YouTubeHomeFeed()
+                let data = await feed.fetch(interactive: false)
                 guard !Task.isCancelled, !selecting, !editingList, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
-                let updated = data.map { navigation.youtubeRecommendations.refresh(with: $0) } ?? false
+                let updated = data.map { navigation.youtubeRecommendations.refresh(with: $0, feed: feed) } ?? false
                 refreshFailed = manual && !updated
             }
-            .sheet(isPresented: $editingList, onDismiss: { selecting = false; picked = [] }) {
-                RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video))
+            .task(id: pageRequest) {
+                guard let request = pageRequest, selecting else { return }
+                let revision = store.revision
+                let more = await store.continuationFeed().nextPage(excluding: Set(store.rows.map(\.id)))
+                guard !Task.isCancelled, pageRequest == request, selecting else { return }
+                pageRequest = nil
+                guard store.revision == revision, !environment.settingsManager.incognitoModeEnabled else { return }
+                if let more { store.append(more) } else { pageMessage = "home.youtube.moreFailed" }
+            }
+            .onChange(of: store.revision) {
+                if selecting, let count = store.lastAppendCount {
+                    pageMessage = count == 0 ? "home.youtube.noMore" : nil
+                } else if selecting {
+                    endSelection(in: store)
+                }
+            }
+            .sheet(isPresented: $editingList, onDismiss: {
+                endSelection(in: store)
+                pendingQueue?.start(in: environment)
+                pendingQueue = nil
+            }) {
+                RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video)) { pendingQueue = $0 }
             }
             .sheet(isPresented: $accountPage, onDismiss: {
                 if importAfterDismiss {
@@ -201,9 +318,9 @@ struct YouTubeRecommendationShelf: View {
                     openSafari()
                 }
             }) {
-                YouTubeFeedConnection { data in
+                YouTubeFeedConnection { data, feed in
                     if !environment.settingsManager.incognitoModeEnabled {
-                        _ = navigation.youtubeRecommendations.replace(with: data)
+                        _ = navigation.youtubeRecommendations.replace(with: data, feed: feed)
                         refreshFailed = false
                     }
                     accountPage = false
@@ -214,6 +331,14 @@ struct YouTubeRecommendationShelf: View {
             }
         }
     }
+    private func endSelection(in store: YouTubeRecommendationStore) {
+        pageRequest = nil
+        store.awaitingSafariPage = false
+        pageMessage = nil
+        selecting = false
+        picked = []
+    }
+
     private func openSafari() {
         if let url = URL(string: "https://www.youtube.com/") { openURL(url) }
     }
@@ -226,7 +351,7 @@ struct YouTubeRecommendationShelf: View {
 private struct YouTubeFeedConnection: View {
     @State private var feed = YouTubeHomeFeed()
     @Environment(\.dismiss) private var dismiss
-    let connected: (Data) -> Void
+    let connected: (Data, YouTubeHomeFeed) -> Void
     let useSafari: () -> Void
     var body: some View {
         NavigationStack {
@@ -238,7 +363,7 @@ private struct YouTubeFeedConnection: View {
                     ToolbarItem(placement: .primaryAction) { Button(String(localized: "home.youtube.import")) { useSafari() } }
                 }
         }.task {
-            if let data = await feed.fetch(interactive: true), !Task.isCancelled { connected(data) }
+            if let data = await feed.fetch(interactive: true), !Task.isCancelled { connected(data, feed) }
         }
     }
 }

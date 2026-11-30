@@ -18,7 +18,17 @@ final class BilingualCaptionPlayback {
     }
 
     private let cache: GoogleCaptionCache
-    init(cache: GoogleCaptionCache = .shared) { self.cache = cache }
+    typealias ReadSource = @Sendable (Caption, URLSession) async throws -> String
+    typealias TranslatePaid = @Sendable (ArraySlice<BilingualSubtitleDocument.Cue>, CaptionTranslationModel, URLSession) async throws -> [BilingualSubtitleDocument.Cue]
+    private let readSource: ReadSource
+    private let translatePaid: TranslatePaid
+    init(cache: GoogleCaptionCache = .shared,
+         readSource: @escaping ReadSource = { try await BilingualCaptionPlayback.readCaption($0, session: $1) },
+         translatePaid: @escaping TranslatePaid = { try await SonnetSubtitleTranslation.translate($0, model: $1, session: $2) }) {
+        self.cache = cache
+        self.readSource = readSource
+        self.translatePaid = translatePaid
+    }
 
     @ObservationIgnored private var canvasWidth = BilingualSubtitleDocument.defaultWidth
     @ObservationIgnored private var background = BilingualSubtitleBackground.perLine
@@ -29,6 +39,7 @@ final class BilingualCaptionPlayback {
     @ObservationIgnored private var cacheAllowed = true
     @ObservationIgnored private var covered: Range<Double>?
     @ObservationIgnored private var anchor: TimeInterval?
+    @ObservationIgnored private var nextPaidRefresh = -Double.infinity
     @ObservationIgnored private var previousTime: TimeInterval?
     @ObservationIgnored private var change: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private var failure: (@MainActor (String) -> Void)?
@@ -46,6 +57,7 @@ final class BilingualCaptionPlayback {
         google = nil
         covered = nil
         anchor = nil
+        nextPaidRefresh = -.infinity
         previousTime = nil
         retryAfter = nil
         change = nil
@@ -62,11 +74,11 @@ final class BilingualCaptionPlayback {
         try? FileManager.default.removeItem(at: prepared.url)
         self.prepared = nil
         failed = true
-        if selection?.secondary.isSonnetTranslation == true { message = String(localized: "captions.sonnet.unavailable"); return }
+        if let model = selection?.secondary.claudeModel { message = model.unavailable; return }
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
-    func update(_ next: Selection?, position: TimeInterval = 0, cacheAllowed: Bool = true, background: BilingualSubtitleBackground = .perLine, canvasWidth: Int = BilingualSubtitleDocument.defaultWidth, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
+    func update(_ next: Selection?, position: TimeInterval = 0, isPlaying: Bool = true, cacheAllowed: Bool = true, background: BilingualSubtitleBackground = .perLine, canvasWidth: Int = BilingualSubtitleDocument.defaultWidth, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
         let layoutChanged = self.background != background || self.canvasWidth != canvasWidth
         self.canvasWidth = canvasWidth
         self.background = background
@@ -84,28 +96,31 @@ final class BilingualCaptionPlayback {
         guard let next else { return }
         selection = next
         self.cacheAllowed = cacheAllowed
-        if next.secondary.isGoogleTranslation || next.secondary.isSonnetTranslation {
+        if next.secondary.isGoogleTranslation || next.secondary.claudeModel != nil {
+            let model = next.secondary.claudeModel
             guard next.source.pickedFileName == nil, ["http", "https"].contains(next.source.url.scheme),
                   DualSubtitlePreferences.languageKey(next.source.languageCode) == "en",
                   DualSubtitlePreferences.languageKey(next.secondary.languageCode) == "zh-Hans" else {
                 failed = true
-                message = String(localized: "captions.google.unavailable")
+                message = model?.unavailable ?? String(localized: "captions.google.unavailable")
                 if let message { onFailure(message) }
                 return
             }
-            let sonnet = next.secondary.isSonnetTranslation
-            message = sonnet ? String(localized: "captions.sonnet.loading") : String(localized: "captions.google.loading")
+            message = model.map { String(format: String(localized: "captions.claude.loading"), $0.name) } ?? String(localized: "captions.google.loading")
             let session = URLSession(configuration: .ephemeral)
-            let key = [sonnet ? SonnetSubtitleTranslation.model : "google-phrases-v2", next.videoID, next.source.languageCode, next.source.label, next.secondary.languageCode].joined(separator: "\n")
+            let key = model?.cacheKey(videoID: next.videoID, source: next.source, target: next.secondary.languageCode)
+                ?? ["google-phrases-v2", next.videoID, next.source.languageCode, next.source.label, next.secondary.languageCode].joined(separator: "\n")
+            let readSource = self.readSource
+            let translatePaid = self.translatePaid
             google = GoogleCaptionWindow(key: key, cache: cacheAllowed ? cache : nil, source: {
-                try await Self.readCaption(next.source, session: session)
+                try await readSource(next.source, session)
             }, translate: { batch in
-                if sonnet { return try await SonnetSubtitleTranslation.translate(batch, session: session) }
+                if let model { return try await translatePaid(batch, model, session) }
                 return try await GoogleSubtitleTranslation.translate(batch, session: session)
             })
             change = onChange
             failure = onFailure
-            follow(position)
+            follow(position, isPlaying: isPlaying)
             return
         }
         if next.secondary.isTranslation { message = String(localized: "captions.youtube.loading") }
@@ -129,27 +144,57 @@ final class BilingualCaptionPlayback {
         }
     }
 
-    func follow(_ seconds: TimeInterval) {
+    func pauseMeteredWork() {
+        guard selection?.secondary.claudeModel != nil, let work else { return }
+        work.cancel()
+        self.work = nil
+        nextPaidRefresh = -.infinity
+    }
+
+    func follow(_ seconds: TimeInterval, isPlaying: Bool = true, seeking: Bool = false) {
         guard seconds.isFinite, seconds >= 0, let google, let selection, let change else { return }
-        let jumped = previousTime.map { abs(seconds - $0) > 5 } ?? false
+        let paid = selection.secondary.claudeModel != nil
+        if paid, !isPlaying, !seeking { return }
+        let jumped = (paid && seeking) || (previousTime.map { abs(seconds - $0) > 5 } ?? false)
         previousTime = seconds
-        if jumped, let covered, covered.contains(seconds), covered.upperBound - seconds > 30 { return }
-        if let anchor, !jumped, seconds >= anchor - 2, seconds < anchor + 110 {
-            guard let retryAfter, retryAfter <= Date() else { return }
+        if paid {
+            if jumped {
+                work?.cancel()
+                work = nil
+                nextPaidRefresh = -.infinity
+                retryAfter = nil
+            }
+            guard isPlaying, work == nil, seconds >= nextPaidRefresh,
+                  retryAfter.map({ Date() >= $0 }) ?? true else { return }
+        } else {
+            if jumped, let covered, covered.contains(seconds), covered.upperBound - seconds > 30 { return }
+            if let anchor, !jumped, seconds >= anchor - 2, seconds < anchor + 110 {
+                guard let retryAfter, retryAfter <= Date() else { return }
+            }
         }
+        let opening = anchor == nil || jumped || covered?.contains(seconds) != true
         anchor = seconds
         retryAfter = nil
         work?.cancel()
         let background = self.background
         work = Task {
+            defer { if paid, !Task.isCancelled { work = nil } }
             do {
-                try await google.prepare(seconds: seconds, bilingual: selection.primary != nil, background: background) { document, covered in
+                let publish: @Sendable (String, Range<Double>) async throws -> Void = { document, covered in
                     try await self.install(document, coverage: covered, ext: selection.primary == nil ? "vtt" : "ass", for: selection, renderedAs: background, onChange: change)
+                }
+                if paid {
+                    let refresh = try await google.prepareMetered(seconds: seconds, opening: opening, bilingual: selection.primary != nil,
+                                                                  background: background, publish: publish)
+                    try Task.checkCancellation()
+                    nextPaidRefresh = refresh
+                } else {
+                    try await google.prepare(seconds: seconds, bilingual: selection.primary != nil, background: background, publish: publish)
                 }
             } catch {
                 guard !Task.isCancelled, self.selection == selection else { return }
                 retryAfter = Date().addingTimeInterval(30)
-                let notice = selection.secondary.isSonnetTranslation ? String(localized: "captions.sonnet.unavailable") : String(localized: "captions.google.unavailable")
+                let notice = selection.secondary.claudeModel?.unavailable ?? String(localized: "captions.google.unavailable")
                 let notify = message != notice
                 failed = true
                 message = notice
@@ -176,6 +221,7 @@ final class BilingualCaptionPlayback {
         }
         try Task.checkCancellation()
         guard selection == pair, replacing == nil || prepared?.url == replacing else { throw CancellationError() }
+        if replacing != nil, document == content { return }
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
         try document.write(to: file, atomically: true, encoding: .utf8)

@@ -7,9 +7,22 @@
 
 import Foundation
 
+enum CaptionTranslationModel: String, Codable, CaseIterable, Sendable {
+    case sonnet = "claude-sonnet-5-5"
+    case haiku = "claude-haiku-5-5"
+
+    var name: String { self == .sonnet ? "Claude Sonnet 5.5" : "Claude Haiku 5.5" }
+    var unavailable: String { String(format: String(localized: "captions.claude.unavailable"), name) }
+    var trackHost: String { self == .sonnet ? "sonnet" : "haiku" }
+
+    func cacheKey(videoID: String, source: Caption, target: String) -> String {
+        [rawValue, videoID, source.languageCode, source.label, target].joined(separator: "\n")
+    }
+}
+
 enum SonnetSubtitleTranslation {
     typealias Cue = BilingualSubtitleDocument.Cue
-    static let model = "claude-sonnet-5-5"
+    static let model = CaptionTranslationModel.sonnet.rawValue
     static let store = KeychainCredentialStore(service: "YatteeDual.Anthropic")
     static let account = "subtitle-api-key"
     struct Line: Codable { let id: Int; let text: String }
@@ -25,13 +38,13 @@ enum SonnetSubtitleTranslation {
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
     }
 
-    static func translate(_ cues: ArraySlice<Cue>, session: URLSession) async throws -> [Cue] {
+    static func translate(_ cues: ArraySlice<Cue>, model: CaptionTranslationModel = .sonnet, session: URLSession) async throws -> [Cue] {
         try Task.checkCancellation()
         guard let key = store.value(forKey: account), !key.isEmpty else { throw Failure.noKey }
-        return try await translate(cues, key: key, session: session)
+        return try await translate(cues, key: key, model: model, session: session)
     }
 
-    static func translate(_ cues: ArraySlice<Cue>, key: String, session: URLSession) async throws -> [Cue] {
+    static func translate(_ cues: ArraySlice<Cue>, key: String, model: CaptionTranslationModel = .sonnet, session: URLSession) async throws -> [Cue] {
         try Task.checkCancellation()
         let rows = cues.enumerated().map { Line(id: $0.offset, text: $0.element.text) }
         let input = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
@@ -45,7 +58,7 @@ enum SonnetSubtitleTranslation {
             "properties": ["id": ["type": "integer"], "text": ["type": "string"]], "required": ["id", "text"]]
         let schema: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["lines"],
             "properties": ["lines": ["type": "array", "items": lineSchema]]]
-        let body: [String: Any] = ["model": model, "max_tokens": 4096, "system": spec,
+        let body: [String: Any] = ["model": model.rawValue, "max_tokens": 4096, "system": spec,
                                    "output_config": ["format": ["type": "json_schema", "schema": schema]],
                                    "messages": [["role": "user", "content": input]]]
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 45)

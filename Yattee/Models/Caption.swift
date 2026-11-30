@@ -26,10 +26,13 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     var isTranslation: Bool { url.scheme == "yattee-translation" }
     var isGoogleTranslation: Bool { isTranslation && url.host == "google" }
 
-    var isSonnetTranslation: Bool { isTranslation && url.host == "sonnet" }
+    var claudeModel: CaptionTranslationModel? {
+        guard isTranslation else { return nil }
+        return CaptionTranslationModel.allCases.first { $0.trackHost == url.host }
+    }
 
-    static func sonnetTranslation(target: String) -> Caption {
-        Caption(label: "Claude Sonnet", languageCode: target, url: URL(string: "yattee-translation://sonnet")!)
+    static func claudeTranslation(target: String, model: CaptionTranslationModel) -> Caption {
+        Caption(label: model.name, languageCode: target, url: URL(string: "yattee-translation://\(model.trackHost)")!)
     }
 
     static func googleTranslation(target: String) -> Caption {

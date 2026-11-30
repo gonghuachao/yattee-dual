@@ -72,7 +72,7 @@ def main():
         # On iPad the AX tree can still describe Home behind the sheet. The
         # shared screen reader also locates controls in the rendered image.
         # Verify both unique titles and their complete order in storage after Save.
-        editor = find(nodes, "Select videos for a playlist")
+        editor = find(nodes, "Arrange")
         save = find(nodes, "Save")
         if editor and save:
             if not editor_seen:

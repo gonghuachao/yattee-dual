@@ -409,7 +409,8 @@ final class DownloadManager: NSObject {
         defer { session.finishTasksAndInvalidate() }
         let preferences = subtitleSettings?.dualSubtitlePreferences
         return try await OfflineBilingualCaptions.prepare(captions: captions, session: session, videoID: video.id.videoID,
-            useSonnet: preferences?.useSonnet == true, background: preferences?.background ?? .perLine, requireBilingual: requireBilingual)
+            useSonnet: preferences?.useSonnet == true, model: preferences?.claudeModel ?? .sonnet,
+            cache: subtitleSettings?.incognitoModeEnabled == false ? .shared : nil, background: preferences?.background ?? .perLine, requireBilingual: requireBilingual)
     }
 
     private(set) var preparingBilingual = Set<VideoID>()

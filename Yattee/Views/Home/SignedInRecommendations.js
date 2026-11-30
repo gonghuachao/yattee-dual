@@ -2,10 +2,14 @@
     if (location.protocol !== "https:" || !["youtube.com", "www.youtube.com", "m.youtube.com"].includes(location.hostname) || location.pathname !== "/") return;
     const loggedIn = window.ytcfg?.get?.("LOGGED_IN");
     if (loggedIn !== true) return loggedIn === false ? "signed-out" : undefined;
+    // The reader supplies the current selection's IDs on each poll. Filtering
+    // before the limit lets later cards through even when the first grid stays mounted.
+    const seen = new Set(typeof excludedIDs === "undefined" ? [] : excludedIDs);
+    const limit = typeof pageSize === "undefined" ? 28 : pageSize;
     const rows = new Map();
     function add(id, value) {
         const title = (value || "").trim().replace(/\s+/g, " ");
-        if (rows.size < 28 && /^[\w-]{11}$/.test(id || "") && !rows.has(id) && title && !/^[\d: ]+$/.test(title)) {
+        if (rows.size < limit && /^[\w-]{11}$/.test(id || "") && !seen.has(id) && !rows.has(id) && title && !/^[\d: ]+$/.test(title)) {
             rows.set(id, {id, title: Array.from(title).slice(0, 140).join("")});
         }
     }
@@ -15,7 +19,7 @@
     const home = tabs?.find(tab => tab.tabRenderer?.selected)?.tabRenderer?.content;
     function collect(items) {
         for (const item of items || []) {
-            if (rows.size === 28) break;
+            if (rows.size === limit) break;
             const content = item.richItemRenderer?.content ?? item;
             const video = content.videoRenderer ?? content.videoWithContextRenderer ?? content.gridVideoRenderer;
             if (video) add(video.videoId, video.title?.simpleText ?? video.title?.runs?.map(run => run.text).join(""));
@@ -37,7 +41,7 @@
         const title = [heading?.textContent, a.getAttribute("title"), a.innerText, a.getAttribute("aria-label"), a.querySelector?.("img")?.alt]
             .map(value => (value || "").trim().replace(/\s+/g, " ")).find(value => value && !/^[\d: ]+$/.test(value));
         add(id, title);
-        if (rows.size === 28) break;
+        if (rows.size === limit) break;
     }
-    if (rows.size) return JSON.stringify([...rows.values()]);
+    return JSON.stringify([...rows.values()]);
 })()

@@ -117,6 +117,7 @@ final class MPVBackend: PlayerBackend {
     private var visibleFraction = CGSize(width: 1, height: 1)
     private var appliedCrop: String?
     private(set) var subtitleCanvasWidth = BilingualSubtitleDocument.defaultWidth
+    private var pendingSubtitleWidth = BilingualSubtitleDocument.defaultWidth
     private var subtitleResize: Task<Void, Never>?
 
     func setVisibleFraction(_ fraction: CGSize, owner: UUID) {
@@ -135,7 +136,9 @@ final class MPVBackend: PlayerBackend {
     static func croppedSize(width: Int, height: Int, visible: CGSize) -> (width: Int, height: Int) {
         let w = max(1, Int((CGFloat(width) * min(1, max(0, visible.width))).rounded()))
         let h = max(1, Int((CGFloat(height) * min(1, max(0, visible.height))).rounded()))
-        return (w, h)
+        // A centered 4:2:0 crop must start on an even pixel in both axes.
+        // Keep the visible center and round outward by at most three pixels.
+        return (width - 4 * ((width - w) / 4), height - 4 * ((height - h) / 4))
     }
 
     private func updateVideoCrop() {
@@ -143,13 +146,14 @@ final class MPVBackend: PlayerBackend {
         let size = Self.croppedSize(width: videoWidth, height: videoHeight, visible: visibleFraction)
         let crop = size == (videoWidth, videoHeight) ? "" : "\(size.width)x\(size.height)"
         let width = BilingualSubtitleDocument.canvasWidth(videoWidth: size.width, videoHeight: size.height)
-        if width != subtitleCanvasWidth {
-            subtitleCanvasWidth = width
+        if width != pendingSubtitleWidth {
+            pendingSubtitleWidth = width
             subtitleResize?.cancel()
             // Pinch-to-fill publishes intermediate sizes. Reflow only after the gesture settles.
             subtitleResize = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, subtitleCanvasWidth != width else { return }
+                subtitleCanvasWidth = width
                 delegate?.backendDidResizeSubtitleCanvas(self)
             }
         }
@@ -352,7 +356,6 @@ final class MPVBackend: PlayerBackend {
         client.delegate = self
         mpvClient = client
         appliedCrop = nil
-        updateVideoCrop()
 
         // Create render view (fast on main thread)
         #if os(macOS)
@@ -405,6 +408,7 @@ final class MPVBackend: PlayerBackend {
         do {
             MPVLogging.log("setupMPVAsync: initializing client")
             try client.initialize()
+            updateVideoCrop()
             
             MPVLogging.log("setupMPVAsync: setting up render view (OpenGL)")
             let glSetupStart = Date()

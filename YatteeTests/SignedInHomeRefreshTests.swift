@@ -47,6 +47,108 @@ struct SignedInHomeRefreshTests {
         let replacement = Array(saved.reversed())
         #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
         #expect(store.rows == replacement)
+
+        let next = (28..<78).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
+        store.append(next)
+        #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
+        #expect(YouTubeRecommendationStore(defaults: defaults).rows == replacement + next)
     }
+    @Test func repeatedScrollingAppendsFiftyUnseenCardsThenTheRemainingCards() async throws {
+        let feed = YouTubeHomeFeed()
+        feed.web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width">
+            <main></main><div style="height:20000px"></div><script>
+            window.ytcfg = { get: () => true };
+            const id = i => String(i).padStart(11, '0');
+            const oldGrid = Array.from({length:28}, (_, i) => ({videoRenderer:{
+                videoId:id(i), title:{simpleText:'Video '+i}
+            }}));
+            window.ytInitialData = {contents:{twoColumnBrowseResultsRenderer:{tabs:[
+                {tabRenderer:{selected:true,content:{richGridRenderer:{contents:oldGrid}}}}
+            ]}}};
+            let next = 28;
+            window.addEventListener('scroll', () => {
+                const main = document.querySelector('main');
+                main.replaceChildren();
+                const end = Math.min(next + 20, 132);
+                for (let i = next-1; i < end; i++) {
+                    const a = document.createElement('a');
+                    a.href = '/watch?v=' + id(i);
+                    a.textContent = 'Video '+i;
+                    main.appendChild(a);
+                }
+                next = end;
+            });
+            </script>
+            """, baseURL: URL(string: "https://www.youtube.com/"))
+
+        let initialData = await feed.collect(interactive: false)
+        var rows = YouTubeRecommendation.decode(try #require(initialData))
+        try #require(rows.count == 28)
+        for size in [50, 50, 4] {
+            let next = await feed.nextPage(excluding: Set(rows.map(\.id)))
+            let page = try #require(next)
+            #expect(page.count == size)
+            rows += page
+        }
+        #expect(rows.map(\.id) == (0..<132).map { String(format: "%011d", $0) })
+        _ = try await feed.web.evaluateJavaScript("window.ytcfg.get = () => false; true")
+        let signedOut = await feed.nextPage(excluding: Set(rows.map(\.id)))
+        #expect(signedOut == nil)
+    }
+
+    @Test func safariContinuationPreservesEarlierRowsAndCachesUnseenCards() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let all = (0..<170).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
+        let store = YouTubeRecommendationStore(defaults: defaults)
+        #expect(store.replace(with: try JSONEncoder().encode(Array(all.prefix(100))), fromSafari: true))
+        #expect(store.rows == Array(all.prefix(28)))
+        store.requestSafariPage()
+        #expect(store.rows == Array(all.prefix(78)))
+        let restored = YouTubeRecommendationStore(defaults: defaults)
+        restored.requestSafariPage()
+        #expect(restored.rows == Array(all.prefix(100)))
+        restored.requestSafariPage()
+        #expect(restored.awaitingSafariPage)
+        let overlapping = Array(all.dropFirst(80))
+        #expect(restored.replace(with: try JSONEncoder().encode(overlapping), fromSafari: true))
+        #expect(restored.rows == Array(all.prefix(150)))
+        #expect(!restored.awaitingSafariPage)
+        restored.requestSafariPage()
+        #expect(restored.rows == all)
+        restored.requestSafariPage()
+        #expect(restored.replace(with: try JSONEncoder().encode(overlapping), fromSafari: true))
+        #expect(restored.lastAppendCount == 0)
+        #expect(YouTubeRecommendationStore(defaults: defaults).rows == all)
+    }
+
+    @Test func temporaryPlaybackUsesArrangedOrderWithoutSavingAPlaylist() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.queueEnabled = true
+        let data = try DataManager(inMemory: true)
+        let app = AppEnvironment(settingsManager: settings, instancesManager: InstancesManager(defaults: defaults),
+                                 dataManager: data, navigationCoordinator: NavigationCoordinator(defaults: defaults))
+        let videos = [3, 1, 4, 2].map { Video.metadataUnavailable(for: String(format: "%011d", $0), title: "Video \($0)") }
+        let state = app.playerService.state
+        let previousMode = state.queueMode
+        defer { state.queueMode = previousMode }
+        let existingPlaylists = data.playlists().map(\.id)
+        // An already playing item lets the real player open it without a network request.
+        state.setCurrentVideo(videos[0], stream: nil)
+        state.setPlaybackState(.playing)
+        app.queueManager.addToQueue(videos[0])
+        RecommendationQueue(videos: videos).start(in: app)
+        #expect(app.navigationCoordinator.isPlayerExpanded)
+        #expect(state.currentVideo == videos[0])
+        #expect(state.queue.map(\.video) == Array(videos.dropFirst()))
+        #expect(state.queueMode == .normal)
+        #expect(data.playlists().map(\.id) == existingPlaylists)
+    }
+
 }
 #endif

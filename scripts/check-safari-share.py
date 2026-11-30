@@ -340,7 +340,7 @@ def import_into_home():
 
 def ordered_playlist():
     selecting = lambda ns: find(ns, "Arrange", enabled=False)
-    editor = lambda ns: find(ns, "Save") and find(ns, "Select videos for a playlist", "Save and Play")
+    editor = lambda ns: find(ns, "Save") and find(ns, "Arrange", "Play in this order")
     nodes = transition("Select videos", lambda ns: find(ns, "Select videos"), selecting)
     if any(n.get("AXLabel") == "Arrange" and n.get("enabled") is False for n in nodes):
         transition("Pick second card", lambda ns: find(ns, labels[0]),

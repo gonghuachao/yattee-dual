@@ -251,3 +251,23 @@ test("signed-in Home reads unmounted videos from the selected grid, in feed orde
     }));
     assert.deepEqual(rows.map(r => r.title), [...Array.from({length: 26}, (_, i) => "Video " + i), "New card"]);
 });
+
+test("continued Home reads skip old cards before applying the fifty-card limit", () => {
+    const location = new URL("https://www.youtube.com/");
+    const id = i => String(i).padStart(11, "0");
+    const link = i => ({
+        href: "/watch?v=" + id(i), innerText: "Video " + i,
+        getClientRects: () => [1], closest: () => null, getAttribute: () => null
+    });
+    const links = Array.from({length: 146}, (_, i) => link(i));
+    links.splice(72, 0, link(46));
+    const context = {URL, location, window: {ytcfg: {get: () => true}},
+        document: {querySelectorAll: () => links}, pageSize: 50,
+        excludedIDs: Array.from({length: 28}, (_, i) => id(i))};
+    const reader = source("Yattee/Views/Home/SignedInRecommendations.js");
+    for (const [first, end] of [[28, 78], [78, 128], [128, 146], [146, 146]]) {
+        const rows = JSON.parse(vm.runInNewContext(reader, context));
+        assert.deepEqual(rows.map(row => row.id), Array.from({length: end-first}, (_, i) => id(first+i)));
+        context.excludedIDs.push(...rows.map(row => row.id));
+    }
+});

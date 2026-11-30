@@ -340,10 +340,13 @@ private struct DualSubtitleSettingsSection: View {
                 BilingualBackgroundPicker(selection: $manager.dualSubtitlePreferences.background)
                 languagePicker("settings.subtitles.dual.primary", selection: $manager.dualSubtitlePreferences.primaryLanguage)
                 languagePicker("settings.subtitles.dual.secondary", selection: $manager.dualSubtitlePreferences.secondaryLanguage)
-                Toggle("captions.sonnet.toggle", isOn: Binding(get: { manager.dualSubtitlePreferences.useSonnet == true },
+                Toggle("captions.claude.toggle", isOn: Binding(get: { manager.dualSubtitlePreferences.useSonnet == true },
                                                                set: { manager.dualSubtitlePreferences.useSonnet = $0 }))
                     .disabled(!hasKey)
-                Text("captions.sonnet.detail").font(.footnote).foregroundStyle(.secondary)
+                if manager.dualSubtitlePreferences.useSonnet == true {
+                    CaptionModelPicker(selection: $manager.dualSubtitlePreferences.claudeModel)
+                }
+                Text("captions.claude.detail").font(.footnote).foregroundStyle(.secondary)
                 if hasKey {
                     Button(String(localized: "captions.sonnet.remove"), role: .destructive) {
                         let store = SonnetSubtitleTranslation.store
@@ -381,6 +384,19 @@ private struct DualSubtitleSettingsSection: View {
         PlatformMenuPicker(String(localized: title), selection: selection) {
             ForEach(Self.languages, id: \.code) { language in
                 Text(language.name).tag(language.code)
+            }
+        }
+    }
+}
+
+struct CaptionModelPicker: View {
+    @Binding var selection: CaptionTranslationModel
+
+    var body: some View {
+        PlatformMenuPicker(String(localized: "captions.claude.model"), selection: $selection) {
+            ForEach(CaptionTranslationModel.allCases, id: \.self) { model in
+                if model == .haiku { Text("captions.claude.haikuEconomy").tag(model) }
+                else { Text(verbatim: model.name).tag(model) }
             }
         }
     }
