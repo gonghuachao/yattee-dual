@@ -113,6 +113,39 @@ final class MPVBackend: PlayerBackend {
     private var playbackStatsTask: Task<Void, Never>?
 
     // Video dimensions for aspect ratio detection
+    private var viewportOwner: UUID?
+    private var visibleFraction = CGSize(width: 1, height: 1)
+    private var appliedCrop: String?
+
+    func setVisibleFraction(_ fraction: CGSize, owner: UUID) {
+        viewportOwner = owner
+        visibleFraction = fraction
+        updateVideoCrop()
+    }
+
+    func releaseViewport(owner: UUID) {
+        guard viewportOwner == owner else { return }
+        viewportOwner = nil
+        visibleFraction = CGSize(width: 1, height: 1)
+        updateVideoCrop()
+    }
+
+    static func croppedSize(width: Int, height: Int, visible: CGSize) -> (width: Int, height: Int) {
+        let w = max(1, Int((CGFloat(width) * min(1, max(0, visible.width))).rounded()))
+        let h = max(1, Int((CGFloat(height) * min(1, max(0, visible.height))).rounded()))
+        return (w, h)
+    }
+
+    private func updateVideoCrop() {
+        guard let mpvClient, videoWidth > 0, videoHeight > 0 else { return }
+        let size = Self.croppedSize(width: videoWidth, height: videoHeight, visible: visibleFraction)
+        let crop = size == (videoWidth, videoHeight) ? "" : "\(size.width)x\(size.height)"
+        guard appliedCrop != crop else { return }
+        appliedCrop = crop
+        mpvClient.setProperty("video-crop", crop)
+        scheduleCaptureSizeUpdate()
+    }
+
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     // Coalesces separate width/height property events into one PiP size update
@@ -305,6 +338,8 @@ final class MPVBackend: PlayerBackend {
         let client = MPVClient()
         client.delegate = self
         mpvClient = client
+        appliedCrop = nil
+        updateVideoCrop()
 
         // Create render view (fast on main thread)
         #if os(macOS)
@@ -1834,9 +1869,21 @@ extension MPVBackend: MPVClientDelegate {
     /// Notify delegate of video size when both dimensions are available
     private func notifyVideoSizeIfReady() {
         guard videoWidth > 0, videoHeight > 0 else { return }
+        updateVideoCrop()
         LoggingService.shared.debug("MPV: Video size detected: \(videoWidth)x\(videoHeight)", category: .mpv)
         delegate?.backend(self, didUpdateVideoSize: videoWidth, height: videoHeight)
 
+        scheduleCaptureSizeUpdate()
+
+        // Update render view with video FPS for display link frame rate matching
+        updateRenderViewFPS()
+
+        // Use video size detection as a fallback signal that video is ready
+        // This handles cases where the render view's first-frame callback doesn't fire
+        checkAndMarkReadyIfVideoAvailable()
+    }
+
+    private func scheduleCaptureSizeUpdate() {
         // Update PiP capture dimensions and aspect ratio, coalesced.
         // Width and height arrive as separate MPV property events and the old
         // values are kept across video switches, so right after a switch one of
@@ -1848,8 +1895,7 @@ extension MPVBackend: MPVClientDelegate {
         pipVideoSizeUpdateTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
             guard let self, !Task.isCancelled else { return }
-            let width = self.videoWidth
-            let height = self.videoHeight
+            let (width, height) = Self.croppedSize(width: self.videoWidth, height: self.videoHeight, visible: self.visibleFraction)
             guard width > 0, height > 0 else { return }
             // Content dimensions must update before the aspect ratio: on macOS
             // the aspect update flushes the PiP sample buffer during active PiP,
@@ -1860,13 +1906,6 @@ extension MPVBackend: MPVClientDelegate {
             self.pipBridge?.updateVideoAspectRatio(CGFloat(width) / CGFloat(height))
         }
         #endif
-
-        // Update render view with video FPS for display link frame rate matching
-        updateRenderViewFPS()
-
-        // Use video size detection as a fallback signal that video is ready
-        // This handles cases where the render view's first-frame callback doesn't fire
-        checkAndMarkReadyIfVideoAvailable()
     }
 
     #if os(tvOS)

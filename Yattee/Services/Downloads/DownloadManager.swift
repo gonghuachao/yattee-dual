@@ -280,20 +280,31 @@ final class DownloadManager: NSObject {
         includeSubtitles: Bool,
         contentService: ContentService,
         instance: Instance,
-        bilingualOffline: Bool = false,
-        useSonnet: Bool = false,
-        background: BilingualSubtitleBackground = .perLine,
+        bilingualOffline requestedBilingual: Bool = false,
         suppressStartToast: Bool = false
     ) async throws {
+        let bilingualOffline = requestedBilingual || (includeSubtitles && defaultsToBilingual(for: video))
         if bilingualOffline {
-            if let existing = completedDownloads.first(where: { $0.videoID == video.id }),
-               let path = existing.localCaptionPath, path == existing.id.uuidString + "_en-zh.ass",
-               fileManager.fileExists(atPath: downloadsDirectory().appendingPathComponent(path).path) {
-                return
-            }
             guard preparingBilingual.insert(video.id).inserted else { throw DownloadError.alreadyDownloading }
         }
         defer { if bilingualOffline { preparingBilingual.remove(video.id) } }
+        if bilingualOffline, let existing = completedDownloads.first(where: { $0.videoID == video.id }) {
+            guard !hasBilingualFile(existing) else { return }
+            let captions = try await contentService.captions(videoID: video.id.videoID, instance: instance)
+            let document = try await makeBilingualDocument(for: video, captions: captions)
+            try Task.checkCancellation()
+            // The user can delete a download while its subtitles are being prepared.
+            guard let index = completedDownloads.firstIndex(where: { $0.id == existing.id }) else { throw CancellationError() }
+            var download = completedDownloads[index]
+            let previous = download.localCaptionPath
+            try installBilingual(document, in: &download)
+            completedDownloads[index] = download
+            saveDownloadsImmediately()
+            if let previous, previous != download.localCaptionPath {
+                try? fileManager.removeItem(at: downloadsDirectory().appendingPathComponent(previous))
+            }
+            return
+        }
         // Fetch streams and captions
         let fetchedVideo: Video
         let streams: [Stream]
@@ -340,32 +351,15 @@ final class DownloadManager: NSObject {
 
         // Select caption if enabled
         var caption: Caption?
-        if includeSubtitles, let preferredSubtitlesLanguage {
+        if !bilingualOffline, includeSubtitles, let preferredSubtitlesLanguage {
             caption = selectBestCaption(
                 from: captions,
                 preferredLanguage: preferredSubtitlesLanguage
             )
         }
 
-        var bilingualDocument: String?
-        if bilingualOffline {
-            if videoStream.isVideoOnly && audioStream == nil { throw DownloadError.noStreamAvailable }
-            let session = URLSession(configuration: .ephemeral)
-            defer { session.finishTasksAndInvalidate() }
-            bilingualDocument = try await OfflineBilingualCaptions.document(captions: captions, session: session, videoID: video.id.videoID, useSonnet: useSonnet, background: background)
-            caption = nil
-            if let index = completedDownloads.firstIndex(where: { $0.videoID == video.id }), let bilingualDocument {
-                var download = completedDownloads[index]
-                let previous = download.localCaptionPath
-                try installBilingual(bilingualDocument, in: &download)
-                completedDownloads[index] = download
-                saveDownloadsImmediately()
-                if let previous, previous != download.localCaptionPath {
-                    try? fileManager.removeItem(at: downloadsDirectory().appendingPathComponent(previous))
-                }
-                return
-            }
-        }
+        if bilingualOffline && videoStream.isVideoOnly && audioStream == nil { throw DownloadError.noStreamAvailable }
+        let bilingualDocument = bilingualOffline ? try await makeBilingualDocument(for: video, captions: captions) : nil
         // Get storyboard
         let storyboard = storyboards.highest()
 
@@ -392,6 +386,28 @@ final class DownloadManager: NSObject {
             audioBitrate: audioBitrate,
             suppressStartToast: suppressStartToast
         )
+    }
+
+    func hasBilingualFile(_ download: Download) -> Bool {
+        guard let path = download.localCaptionPath, path == download.id.uuidString + "_en-zh.ass" else { return false }
+        return fileManager.fileExists(atPath: downloadsDirectory().appendingPathComponent(path).path)
+    }
+
+    @ObservationIgnored weak var subtitleSettings: SettingsManager?
+
+    func defaultsToBilingual(for video: Video) -> Bool {
+        guard video.id.source == .global(provider: ContentSource.youtubeProvider),
+              let preferences = subtitleSettings?.dualSubtitlePreferences else { return false }
+        return preferences.enabled && DualSubtitlePreferences.languageKey(preferences.primaryLanguage) == "en"
+            && DualSubtitlePreferences.languageKey(preferences.secondaryLanguage) == "zh-Hans"
+    }
+
+    func makeBilingualDocument(for video: Video, captions: [Caption]) async throws -> String {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let preferences = subtitleSettings?.dualSubtitlePreferences
+        return try await OfflineBilingualCaptions.document(captions: captions, session: session, videoID: video.id.videoID,
+            useSonnet: preferences?.useSonnet == true, background: preferences?.background ?? .perLine)
     }
 
     private(set) var preparingBilingual = Set<VideoID>()

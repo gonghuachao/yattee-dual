@@ -15,6 +15,15 @@ struct DualSubtitleTests {
         Caption(label: label, languageCode: code, url: URL(string: "https://example.org/\(code).vtt")!)
     }
 
+    @MainActor @Test func fillCropsSourceBeforeDrawingSubtitles() {
+        let wide = MPVBackend.croppedSize(width: 2560, height: 1080, visible: CGSize(width: 0.5625, height: 1))
+        #expect(wide.width == 1440 && wide.height == 1080)
+        let tall = MPVBackend.croppedSize(width: 1080, height: 1920, visible: CGSize(width: 1, height: 0.5))
+        #expect(tall.width == 1080 && tall.height == 960)
+        let fit = MPVBackend.croppedSize(width: 1920, height: 1080, visible: CGSize(width: 1, height: 1))
+        #expect(fit.width == 1920 && fit.height == 1080)
+    }
+
     @Test func preferredTracks() {
         let english = caption("en-US", "English")
         let simplified = caption("zh-CN", "简体")
@@ -61,15 +70,15 @@ struct DualSubtitleTests {
             switch background {
             case .perLine:
                 try #require(panels.count == 1)
-                #expect(panels[0].contains(#"\p1\c&H080808&\alpha&H40&}m 0 0 l "#))
+                #expect(panels[0].contains(#"\p1\c&H080808&\alpha&H40&}m "#))
                 #expect(!panels[0].contains(" b "))
-                #expect(rows.allSatisfy { $0.contains(#"\an7\pos("#) })
+                #expect(rows.allSatisfy { $0.contains(#"\an8\pos(640,"#) })
                 let textLeft = rows.compactMap { $0.components(separatedBy: #"\pos("#).last?.split(separator: ",").first }
                 #expect(Set(textLeft).count == 1)
                 // Every right-edge step first reaches the joint, then travels sideways at that exact Y.
                 let drawing = try #require(panels[0].split(separator: "}").last)
                 let moves = drawing.components(separatedBy: " l ").map { $0.split(separator: " ").compactMap { Int($0) } }
-                let steps = moves.dropFirst(2).dropLast()
+                let steps = moves.dropFirst(2).filter { $0.count == 4 }
                 #expect(!steps.isEmpty && steps.allSatisfy { $0.count == 4 && $0[1] == $0[3] })
             case .sharedPanel:
                 #expect(panels.count == 1)
@@ -111,7 +120,7 @@ struct DualSubtitleTests {
                 #expect(restyled.contains("English") && restyled.contains("中文"))
                 let oldPerLine = document.replacingOccurrences(of: "background: sharedPanel", with: "background: perLine")
                 let joined = try #require(BilingualSubtitleDocument.restyled(oldPerLine, background: .perLine))
-                #expect(joined.contains("; Continuous row backdrop v1"))
+                #expect(joined.contains("; Centered row backdrop v2"))
                 #expect(BilingualSubtitleDocument.restyled(joined, background: .perLine) == nil)
                 try FileManager.default.removeItem(at: en.url)
                 try FileManager.default.removeItem(at: zh.url)

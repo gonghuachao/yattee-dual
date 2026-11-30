@@ -78,11 +78,7 @@ struct BatchDownloadQualitySheet: View {
                     }
                 }
 
-                // Pre-check subtitles if user has a preferred subtitle language
-                if let preferredSubtitles = appEnvironment?.settingsManager.preferredSubtitlesLanguage,
-                   !preferredSubtitles.isEmpty {
-                    includeSubtitles = true
-                }
+                includeSubtitles = appEnvironment?.downloadSettings.includeSubtitlesInAutoDownload ?? true
             }
         }
         #if os(iOS)

@@ -46,7 +46,7 @@ function element(wrapEnglish = false) {
         getClientRects() {
             const top = this.parent.getBoundingClientRect().top;
             const widths = this.textContent === "Hello" ? (wrapEnglish ? [110, 40] : [110]) : [70];
-            return widths.map((width, i) => ({left: 0, right: width, top: top + i * 26, width}));
+            return widths.map((width, i) => ({left: (120 - width) / 2, right: (120 + width) / 2, top: top + i * 26, width}));
         },
         classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) }
     };
@@ -105,9 +105,9 @@ test("native YouTube track selection supplies the two timed lines", async () => 
     const [english, chinese] = player.children.at(-1).children.map(line => line.children[0]);
     assert.match(english.style.cssText, /padding:0 .25em/);
     const panel = player.children.at(-1);
-    assert.equal(panel.style.textAlign, "left");
+    assert.equal(panel.style.textAlign, "center");
     assert.match(panel.children[2].style.cssText, /rgba\(8,8,8,.75\)/);
-    assert.equal(panel.children[2].style.clipPath, "polygon(0px 0px,110px 0px,110px 26px,70px 26px,70px 52px,0px 52px)");
+    assert.equal(panel.children[2].style.clipPath, "polygon(5px 0px,115px 0px,115px 26px,95px 26px,95px 52px,25px 52px,25px 26px,5px 26px)");
     assert.equal(english.textContent, "Hello");
     assert.equal(english.style.color, "#ffff00");
     assert.equal(chinese.textContent, "你好");
@@ -123,7 +123,7 @@ test("native YouTube track selection supplies the two timed lines", async () => 
 test("wrapped English and Chinese form a gapless long-short-long silhouette", async () => {
     const { player } = await watchWithTranslation(200, { wrapEnglish: true });
     const shape = player.children.at(-1).children[2].style.clipPath;
-    assert.equal(shape, "polygon(0px 0px,110px 0px,110px 26px,40px 26px,40px 52px,70px 52px,70px 78px,0px 78px)");
+    assert.equal(shape, "polygon(5px 0px,115px 0px,115px 26px,80px 26px,80px 52px,95px 52px,95px 78px,25px 78px,25px 52px,40px 52px,40px 26px,5px 26px)");
 });
 
 test("web playback honors shared and outline backgrounds", async () => {

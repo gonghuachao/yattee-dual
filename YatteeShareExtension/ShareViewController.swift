@@ -43,7 +43,7 @@ class ShareViewController: UIViewController {
                 }
                 DispatchQueue.main.async {
                     if let rows {
-                        if rows.isEmpty { self?.sendRows([], host: "recommended-home") }
+                        if rows.isEmpty { self?.showHomeHelp() }
                         else { self?.showRecommendations(rows) }
                     }
                     else if let sharedURL { self?.openInYattee(url: sharedURL) }
@@ -133,7 +133,19 @@ class ShareViewController: UIViewController {
         return nil
     }
 
+    private func showHomeHelp() {
+        let alert = UIAlertController(title: String(localized: "safari.selectForPlaylist"),
+                                      message: String(localized: "safari.waitForHome"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "safari.close"), style: .default) { [weak self] _ in self?.close() })
+        present(alert, animated: true)
+    }
+
     private func openInYattee(url: URL) {
+        if let host = url.host?.lowercased(), ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host),
+           url.path.isEmpty || url.path == "/" {
+            showHomeHelp()
+            return
+        }
         guard let encodedURL = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let yatteeURL = URL(string: "yattee-dual://open?url=\(encodedURL)") else {
             close()

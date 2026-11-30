@@ -456,6 +456,9 @@ final class AppEnvironment {
         remoteControl.setToastManager(toast)
         player.setToastManager(toast)
         self.downloadManager.setToastManager(toast)
+        #if !os(tvOS)
+        self.downloadManager.subtitleSettings = settings
+        #endif
         self.downloadManager.setDownloadSettings(self.downloadSettings)
 
         // Initialize Handoff Manager

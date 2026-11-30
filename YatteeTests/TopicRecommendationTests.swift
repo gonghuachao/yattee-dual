@@ -18,6 +18,22 @@ struct TopicRecommendationTests {
     private let first = Video.metadataUnavailable(for: "DemoVideo01", title: "Studio lighting")
     private let second = Video.metadataUnavailable(for: "DemoVideo02", title: "Portrait lighting")
 
+    @Test func refreshOnlyRanksFreshCandidates() async throws {
+        var topic = RecommendationTopic(name: "Photography")
+        topic.results = [.init(video: first, reason: "previous")]
+        let rows = try await TopicRecommendations.load(topic: topic, language: "en", search: { _ in [first, second] }, ask: { stage, _, input in
+            switch stage {
+            case .plan:
+                #expect(input.previousTitles == [first.title])
+                return Data(#"{"queries":["street portraits"]}"#.utf8)
+            case .rank:
+                #expect(input.candidates?.map(\.id) == [second.id.videoID])
+                return Data(#"{"choices":[{"id":"DemoVideo02","reason":"Street portraits"}]}"#.utf8)
+            }
+        })
+        #expect(rows.map(\.video) == [second])
+    }
+
     @Test func executesPlannedSearchesAndRanksOnlyReturnedIDs() async throws {
         var searched: [String] = []
         var modelIDs: [String] = []
@@ -91,17 +107,17 @@ struct TopicRecommendationTests {
         var calls = 0
         await store.refreshHome { _ in
             calls += 1
-            let extra = (1...4).map { Video.metadataPlaceholder(for: "topic-\(calls)-\($0)") }
+            let extra = (1...14).map { Video.metadataPlaceholder(for: "topic-\(calls)-\($0)") }
             return ([first, second] + extra).map { TopicRecommendation(video: $0, reason: "fixture") }
         }
         #expect(calls == 5)
         let reopened = TopicRecommendationStore(defaults: defaults)
         #expect(!reopened.shouldStartHomeRefresh(hasKey: true))
         let preview = reopened.homePreviews(excluding: [first.id.videoID])
-        #expect(preview.count == 5)
+        #expect(preview.count == 6)
         let ids = preview.flatMap { $0.rows.map { $0.video.id.videoID } }
-        #expect(preview.allSatisfy { $0.rows.count == 3 })
-        #expect(Set(ids).count == 15)
+        #expect(preview.filter { !$0.rows.isEmpty }.allSatisfy { $0.rows.count == 12 })
+        #expect(Set(ids).count == 60)
         #expect(!ids.contains(first.id.videoID))
         #expect(ids.first == second.id.videoID)
         calls = 0

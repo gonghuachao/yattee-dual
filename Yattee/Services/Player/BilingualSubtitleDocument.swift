@@ -112,7 +112,7 @@ enum BilingualSubtitleDocument {
     private static func header(_ background: BilingualSubtitleBackground) -> String {
         """
         [Script Info]
-        ; Yattee bilingual background: \(background.rawValue)\(background == .perLine ? "\n; Continuous row backdrop v1" : "")
+        ; Yattee bilingual background: \(background.rawValue)\(background == .perLine ? "\n; Centered row backdrop v2" : "")
         ScriptType: v4.00+
         PlayResX: 1280
         PlayResY: 720
@@ -137,13 +137,21 @@ enum BilingualSubtitleDocument {
     private static func joinedBackdrop(_ rows: [Row], x: Int, y: Int, columns: String) -> String {
         // One filled outline eliminates both transparent seams and double-alpha overlaps.
         let widths = rows.map { $0.width + 2 * linePadding }
-        var path = "m 0 0 l \(widths[0]) 0"
+        let fullWidth = widths.max() ?? 0
+        let left = widths.map { (fullWidth - $0) / 2 }
+        let right = zip(left, widths).map { $0.0 + $0.1 }
+        var path = "m \(left[0]) 0 l \(right[0]) 0"
         for i in widths.indices.dropFirst() where widths[i] != widths[i - 1] {
             let boundary = i * 44
-            path += " l \(widths[i - 1]) \(boundary) \(widths[i]) \(boundary)"
+            path += " l \(right[i - 1]) \(boundary) \(right[i]) \(boundary)"
         }
+        let last = rows.count - 1
         let bottom = rows.count * 44
-        path += " l \(widths[widths.count - 1]) \(bottom) 0 \(bottom)"
+        path += " l \(right[last]) \(bottom) \(left[last]) \(bottom)"
+        for i in widths.indices.dropFirst().reversed() where widths[i] != widths[i - 1] {
+            let boundary = i * 44
+            path += " l \(left[i]) \(boundary) \(left[i - 1]) \(boundary)"
+        }
         return "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H080808&\\alpha&H40&}\(path)\n"
     }
 
@@ -167,7 +175,7 @@ enum BilingualSubtitleDocument {
             let textY = top + index * 44 + (row.english ? 14 : 10)
             let font = row.english ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\fs39\\c&HFFFFFF&"
             let outline = background == .outline ? "\\bord1.6\\3c&H101010&" : ""
-            let position = background == .perLine ? "\\an7\\pos(\(groupX + linePadding),\(textY))" : "\\an8\\pos(640,\(textY))"
+            let position = "\\an8\\pos(640,\(textY))"
             output += "Dialogue: 1,\(columns){\(position)\(font)\(outline)}\(row.text)\n"
         }
         return output
@@ -200,7 +208,7 @@ enum BilingualSubtitleDocument {
     static func restyled(_ ass: String, background: BilingualSubtitleBackground) -> String? {
         guard ass.hasPrefix("[Script Info]"), ass.contains("Style: Base,Helvetica Neue,33,") else { return nil }
         if ass.contains("; Yattee bilingual background: \(background.rawValue)\n"),
-           background != .perLine || ass.contains("; Continuous row backdrop v1\n") { return nil }
+           background != .perLine || ass.contains("; Centered row backdrop v2\n") { return nil }
         let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
         let chineseFont = measurementFont(makeChineseFont())
         var columns = "", rows: [Row] = [], output = header(background)

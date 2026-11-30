@@ -174,6 +174,9 @@ struct LinkVideoResolver {
             caption = selectBestCaption(from: captions, preferredLanguage: preferredLang)
         }
 
+        let bilingual = includeSubtitles && appEnvironment.downloadManager.defaultsToBilingual(for: video)
+        let document = bilingual ? try await appEnvironment.downloadManager.makeBilingualDocument(for: video, captions: captions) : nil
+        if bilingual { caption = nil }
         let audioCodec = videoStream.isMuxed ? videoStream.audioCodec : audioStream?.audioCodec
         let audioBitrate = videoStream.isMuxed ? nil : audioStream?.bitrate
 
@@ -184,6 +187,7 @@ struct LinkVideoResolver {
             streamURL: videoStream.url,
             audioStreamURL: videoStream.isVideoOnly ? audioStream?.url : nil,
             captionURL: caption?.url,
+            bilingualDocument: document,
             audioLanguage: audioStream?.audioLanguage,
             captionLanguage: caption?.languageCode,
             httpHeaders: videoStream.httpHeaders,

@@ -122,6 +122,16 @@ struct DownloadRowView: View {
             .onAppear {
                 loadWatchDataIfNeeded()
             }
+            #if os(iOS)
+            if let app = appEnvironment, app.downloadManager.defaultsToBilingual(for: video),
+               !app.downloadManager.hasBilingualFile(download) {
+                Button {
+                    Task { await LaterAndOfflineActions.download(video, in: app) }
+                } label: { Label("offline.addCaptions", systemImage: "captions.bubble") }
+                .buttonStyle(.borderless)
+                .disabled(app.downloadManager.preparingBilingual.contains(video.id))
+            }
+            #endif
         }
     }
 

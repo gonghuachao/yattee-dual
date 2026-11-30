@@ -54,15 +54,18 @@ struct LaterAndOfflineActions: View {
             app.toastManager.showSuccess(String(localized: "library.watchLater.saved"))
         } label: { Label("library.watchLater", systemImage: "clock") }
         let preparing = downloads.preparingBilingual.contains(video.id)
-        let downloaded = downloads.download(for: video.id)?.localCaptionPath?.hasSuffix("_en-zh.ass") == true && downloads.downloadedVideoIDs.contains(video.id)
+        let downloaded = downloads.download(for: video.id).map { item in
+            item.status == .completed && downloads.hasBilingualFile(item)
+        } ?? false
         Button {
-            Task { await download() }
+            Task { await Self.download(video, in: app) }
         } label: {
             Label(preparing ? String(localized: "offline.preparing") : downloaded ? String(localized: "offline.ready") : String(localized: "offline.save"), systemImage: "arrow.down.circle")
         }.disabled(preparing || downloaded || downloads.downloadingVideoIDs.contains(video.id))
     }
 
-    private func download() async {
+    static func download(_ video: Video, in app: AppEnvironment) async {
+        app.instancesManager.prepareTopicPlayback(for: video)
         guard let instance = app.instancesManager.instance(for: video) else {
             app.toastManager.showInfo(String(localized: "batchDownload.error.noInstance.subtitle"))
             return
@@ -72,9 +75,7 @@ struct LaterAndOfflineActions: View {
         do {
             try await app.downloadManager.autoEnqueue(video, preferredQuality: quality == .ask ? .hd720p : quality,
                 preferredAudioLanguage: app.settingsManager.preferredAudioLanguage, preferredSubtitlesLanguage: nil,
-                includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true,
-                useSonnet: app.settingsManager.dualSubtitlePreferences.useSonnet == true,
-                background: app.settingsManager.dualSubtitlePreferences.background)
+                includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true)
             if app.downloadManager.downloadedVideoIDs.contains(video.id) {
                 app.toastManager.showSuccess(String(localized: "offline.ready"))
             }

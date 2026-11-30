@@ -63,13 +63,13 @@ final class TopicRecommendationStore {
     /// Keep the ranking within each topic while avoiding repeated cards across the Home page.
     func homePreviews(excluding watched: Set<String>) -> [(topic: RecommendationTopic, rows: [TopicRecommendation])] {
         var shown = watched
-        return topics.compactMap { topic in
+        return topics.map { topic in
             var rows: [TopicRecommendation] = []
             for row in topic.results where shown.insert(row.video.id.videoID).inserted {
                 rows.append(row)
-                if rows.count == 3 { break }
+                if rows.count == 12 { break }
             }
-            return rows.isEmpty ? nil : (topic, rows)
+            return (topic, rows)
         }
     }
 

@@ -473,6 +473,14 @@ struct HomeView: View {
     private var homeContent: some View {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .pad, let appEnvironment, !appEnvironment.settingsManager.incognitoModeEnabled {
+            Button {
+                appEnvironment.navigationCoordinator.youtubeRecommendations.revealAfterImport = true
+            } label: {
+                Label("home.youtube.playlistShortcut", systemImage: "checklist")
+            }
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal).padding(.bottom, 8)
             HomeTopicRecommendations(app: appEnvironment)
         }
         YouTubeRecommendationShelf().id("savedYouTubeHome")

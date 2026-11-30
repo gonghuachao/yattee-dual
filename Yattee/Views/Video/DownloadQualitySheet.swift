@@ -34,6 +34,10 @@ struct DownloadQualitySheet: View {
     @State private var selectedTab: DownloadTab = .video
     @State private var selectedVideoStream: Stream?
     @State private var selectedAudioStream: Stream?
+    @State private var bilingualOverride: Bool?
+    private var offersBilingual: Bool { appEnvironment?.downloadManager.defaultsToBilingual(for: video) == true }
+    private var downloadBilingual: Bool { offersBilingual && (bilingualOverride ?? true) }
+
     @State private var selectedCaption: Caption?
     @State private var isDownloading = false
     @State private var errorMessage: String?
@@ -237,7 +241,7 @@ struct DownloadQualitySheet: View {
         if hasVideoOnlyStreams && !audioStreams.isEmpty {
             tabs.append(.audio)
         }
-        if !availableCaptions.isEmpty {
+        if !availableCaptions.isEmpty || offersBilingual {
             tabs.append(.subtitles)
         }
         return tabs
@@ -478,6 +482,19 @@ struct DownloadQualitySheet: View {
     @ViewBuilder
     private var subtitlesSection: some View {
         VStack(spacing: 0) {
+            if offersBilingual {
+                Button {
+                    bilingualOverride = true
+                    selectedCaption = nil
+                } label: {
+                    HStack {
+                        Text("offline.bilingualChoice")
+                        Spacer()
+                        if downloadBilingual { Image(systemName: "checkmark") }
+                    }.padding(.vertical, 8).padding(.horizontal, 12)
+                }
+                Divider()
+            }
             // "None" option
             captionRow(nil)
                 .padding(.vertical, 8)
@@ -539,12 +556,12 @@ struct DownloadQualitySheet: View {
                     .font(.caption)
                 }
 
-                if let caption = selectedCaption {
+                if downloadBilingual || selectedCaption != nil {
                     HStack {
                         Text(String(localized: "download.summary.subtitles"))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(caption.displayName)
+                        Text(downloadBilingual ? String(localized: "offline.bilingualChoice") : selectedCaption?.displayName ?? "")
                     }
                     .font(.caption)
                 }
@@ -706,12 +723,13 @@ struct DownloadQualitySheet: View {
 
     @ViewBuilder
     private func captionRow(_ caption: Caption?) -> some View {
-        let isSelected = caption?.id == selectedCaption?.id
+        let isSelected = !downloadBilingual && caption?.id == selectedCaption?.id
         let isPreferred = caption.map { cap in
             preferredSubtitlesLanguage.map { cap.baseLanguageCode == $0 || cap.languageCode.hasPrefix($0) } ?? false
         } ?? false
 
         Button {
+            bilingualOverride = false
             selectedCaption = caption
         } label: {
             HStack {
@@ -816,6 +834,7 @@ struct DownloadQualitySheet: View {
                     details: "fetched: \(fetchedStoryboards?.count ?? 0), preferred: \(preferredStoryboard?.width ?? 0)x\(preferredStoryboard?.height ?? 0), sheets: \(preferredStoryboard?.storyboardCount ?? 0)"
                 )
 
+                let document = downloadBilingual ? try await downloadManager.makeBilingualDocument(for: videoForDownload, captions: availableCaptions) : nil
                 try await downloadManager.enqueue(
                     videoForDownload,
                     quality: videoStream.qualityLabel,
@@ -823,6 +842,7 @@ struct DownloadQualitySheet: View {
                     streamURL: videoStream.url,
                     audioStreamURL: audioURL,
                     captionURL: selectedCaption?.url,
+                    bilingualDocument: document,
                     audioLanguage: audioLang,
                     captionLanguage: selectedCaption?.languageCode,
                     httpHeaders: videoStream.httpHeaders,

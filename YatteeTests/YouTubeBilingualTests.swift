@@ -423,8 +423,8 @@ private func coldBrewSource() async -> URL {
         let manager = app.downloadManager
         defer { app.playerService.stop() }
         try await manager.autoEnqueue(card.video, preferredQuality: .sd360p, preferredAudioLanguage: "en",
-            preferredSubtitlesLanguage: nil, includeSubtitles: false, contentService: app.contentService,
-            instance: instance, bilingualOffline: true)
+            preferredSubtitlesLanguage: nil, includeSubtitles: true, contentService: app.contentService,
+            instance: instance)
         let deadline = Date().addingTimeInterval(240)
         while Date() < deadline {
             if let download = manager.download(for: card.video.id) {

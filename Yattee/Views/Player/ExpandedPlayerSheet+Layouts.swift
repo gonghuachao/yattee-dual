@@ -10,6 +10,24 @@ import NukeUI
 
 #if os(iOS) || os(macOS) || os(tvOS)
 
+/// Crop the source in mpv so libass lays subtitles out inside the visible framebuffer.
+private struct VisibleVideoFrame: ViewModifier {
+    let backend: MPVBackend
+    let video: CGSize
+    let bounds: CGSize
+    @State private var owner = UUID()
+
+    func body(content: Content) -> some View {
+        let width = max(1, min(video.width, bounds.width))
+        let height = max(1, min(video.height, bounds.height))
+        let fraction = CGSize(width: width / video.width, height: height / video.height)
+        content.frame(width: width, height: height)
+            .onChange(of: fraction, initial: true) { _, value in backend.setVisibleFraction(value, owner: owner) }
+            .onChange(of: ObjectIdentifier(backend)) { _, _ in backend.setVisibleFraction(fraction, owner: owner) }
+            .onDisappear { backend.releaseViewport(owner: owner) }
+    }
+}
+
 extension ExpandedPlayerSheet {
     // MARK: - Layout Constants
 
@@ -800,7 +818,8 @@ extension ExpandedPlayerSheet {
                         showsControls: false, // Controls rendered separately
                         showsDebugOverlay: false // Debug overlay rendered at sheet level
                     )
-                    .frame(width: safeVideoWidth, height: safeVideoHeight)
+                    .modifier(VisibleVideoFrame(backend: backend, video: CGSize(width: safeVideoWidth, height: safeVideoHeight),
+                                                    bounds: CGSize(width: safeScreenWidth, height: containerHeight)))
                     // Only show video when both first frame is ready AND buffer is ready
                     // This prevents showing a frozen frame before playback can start smoothly
                     // Hide for audio-only streams - show thumbnail instead
@@ -1558,7 +1577,8 @@ extension ExpandedPlayerSheet {
                             isPanelVisible: isPanelVisible,
                             panelSide: panelSide
                         )
-                        .frame(width: videoWidth, height: videoHeight)
+                        .modifier(VisibleVideoFrame(backend: backend, video: CGSize(width: videoWidth, height: videoHeight),
+                                                    bounds: CGSize(width: availableWidth, height: availableHeight)))
                         // Only show video when both first frame is ready AND buffer is ready
                         // This prevents showing a frozen frame before playback can start smoothly
                         // Hide for audio-only streams - show thumbnail instead

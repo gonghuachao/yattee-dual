@@ -168,7 +168,7 @@ final class DownloadSettings {
     var includeSubtitlesInAutoDownload: Bool {
         get {
             if let cached = _includeSubtitlesInAutoDownload { return cached }
-            return defaults.bool(forKey: Keys.includeSubtitlesInAutoDownload)
+            return defaults.object(forKey: Keys.includeSubtitlesInAutoDownload) as? Bool ?? true
         }
         set {
             _includeSubtitlesInAutoDownload = newValue

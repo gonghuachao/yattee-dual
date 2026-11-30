@@ -164,19 +164,22 @@
             }));
         }
         if (!bands.length) return;
-        const x = bands[0].left, first = bands[0], last = bands[bands.length - 1];
+        const first = bands[0], last = bands[bands.length - 1];
         const points = [];
         const point = (px, py) => points.push(px + "px " + py + "px");
-        point(x, first.top);
-        point(x + first.width, first.top);
+        point(first.left, first.top);
+        point(first.left + first.width, first.top);
         for (let i = 1; i < bands.length; i++) {
-            point(x + bands[i - 1].width, bands[i].top);
-            point(x + bands[i].width, bands[i].top);
+            point(bands[i - 1].left + bands[i - 1].width, bands[i].top);
+            point(bands[i].left + bands[i].width, bands[i].top);
         }
-        point(x + last.width, last.bottom);
-        point(x, last.bottom);
+        point(last.left + last.width, last.bottom);
+        point(last.left, last.bottom);
+        for (let i = bands.length - 1; i > 0; i--) {
+            point(bands[i].left, bands[i].top);
+            point(bands[i - 1].left, bands[i].top);
+        }
         panel.children[2].style.clipPath = "polygon(" + points.join(",") + ")";
-        panel.style.marginLeft = (bounds.width / 2 - x - Math.max(...bands.map(b => b.width)) / 2) + "px";
     }
     function update() {
         if (!rows) return;
@@ -212,7 +215,7 @@
                 panel.append(line);
             }
             if (perLine) {
-                panel.style.textAlign = "left";
+                panel.style.textAlign = "center";
                 const backdrop = document.createElement("div");
                 backdrop.style.cssText = "position:absolute;inset:0;z-index:-1;background:rgba(8,8,8,.75)";
                 panel.append(backdrop);

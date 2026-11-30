@@ -65,6 +65,10 @@
         }
       }
     },
+    "home.youtube.playlistShortcut": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Playlist from YouTube Home"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 YouTube 首页建列表"}}}},
+    "topics.nextBatch": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"New picks"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"换一批"}}}},
+    "offline.addCaptions": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add offline bilingual captions"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"补下载中英字幕"}}}},
+    "offline.bilingualChoice": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"English + Simplified Chinese"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"英语 + 简体中文"}}}},
     "topics.home.refresh": {
       "localizations": {
         "en": {
