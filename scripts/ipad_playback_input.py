@@ -50,6 +50,20 @@ class SimulatorInput:
         print(f"AXe receipt for {shlex.join(args)}", flush=True)
         return result
 
+    def await_accessibility(self):
+        # Loading the AX framework on a fresh simulator may exceed its first
+        # deadline. Warm it with reads before starting the timed playback test.
+        for attempt in range(3):
+            try:
+                tree = self.send("describe-ui", "--minimal-keys")
+                if any(elements(tree)):
+                    return
+            except RuntimeError as error:
+                if "preparation deadline" not in str(error).lower():
+                    raise
+            time.sleep(1)
+        raise RuntimeError("Simulator accessibility did not return a readable screen")
+
     @contextlib.contextmanager
     def session(self):
         self.ready.unlink(missing_ok=True)
@@ -65,6 +79,7 @@ class SimulatorInput:
                 self.send("button", "home")
             else:
                 self.send("displays")
+                self.await_accessibility()
             self.ready.write_text("ready")
             print(f"Simulator input ready for {self.mode}", flush=True)
             yield

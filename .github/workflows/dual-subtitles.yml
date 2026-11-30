@@ -6,6 +6,10 @@ on:
         description: Optional owner-supplied, encrypted draft asset for isolated playback tests
         type: string
         default: ''
+      playback_only:
+        description: Run iPad playback and regression tests on an existing app revision
+        type: boolean
+        default: false
       safari_only:
         description: Run just the Safari extension and playlist UI check
         type: boolean
@@ -13,7 +17,7 @@ on:
   push:
     branches: [feature/dual-subtitles]
 concurrency:
-  group: dual-release-${{ github.ref }}
+  group: dual-release-${{ github.ref }}-${{ inputs.playback_only && 'playback' || 'all' }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -25,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [iOS, iPad-simulator]
+        platform: ${{ fromJSON(inputs.playback_only && '["iPad-simulator"]' || '["iOS","iPad-simulator"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Select the latest stable Xcode on the runner
@@ -185,6 +189,7 @@ jobs:
             ${{ runner.temp }}/ipad-input-*-failure.json
             ${{ runner.temp }}/offline-download-*
   safari-import:
+    if: inputs.playback_only != true
     runs-on: xcode-27
     timeout-minutes: 50
     steps:
@@ -244,7 +249,7 @@ jobs:
             ${{ runner.temp }}/legacy-playlist-failure.png
 
   mac-tests:
-    if: inputs.safari_only != true
+    if: inputs.safari_only != true && inputs.playback_only != true
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -259,7 +264,7 @@ jobs:
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/mac-tests.xcresult"
 
   publish:
-    if: github.ref == 'refs/heads/feature/dual-subtitles'
+    if: github.ref == 'refs/heads/feature/dual-subtitles' && inputs.playback_only != true && inputs.safari_only != true
     needs: [build, safari-import]
     runs-on: ubuntu-latest
     permissions:
