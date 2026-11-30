@@ -251,6 +251,22 @@ jobs:
             if test -d "$result"; then xcrun xcresulttool get test-results summary --path "$result"; fi
           done
 
+  iphone-recommendations:
+    if: inputs.home_download_check == true
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Check recommendation pagination on iPhone
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))] | (map(select(.name == "iPhone 17 Pro Max")) + .)[0].udid')
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -resultBundlePath "$RUNNER_TEMP/iphone-home.xcresult" -quiet
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '.passedTests >= 5 and .failedTests == 0'
+
   safari-import:
     if: inputs.playback_only != true && inputs.home_download_check != true
     runs-on: xcode-27

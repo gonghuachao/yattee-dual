@@ -25,56 +25,56 @@ final class YouTubeHomeFeed {
     }
 
     func collect(interactive: Bool) async -> Data? {
-        guard let rows = await read(upTo: 28, excluding: [], interactive: interactive), !rows.isEmpty else { return nil }
+        let page = await read(upTo: 28, excluding: [], interactive: interactive)
+        guard case let .added(rows) = page else { return nil }
         return try? JSONEncoder().encode(rows)
     }
 
-    /// Retain the page and its scroll position across batches. After an app restart
-    /// the cached IDs still allow the first request to skip already imported cards.
-    func nextPage(excluding ids: Set<String>) async -> [YouTubeRecommendation]? {
+    enum Page {
+        case added([YouTubeRecommendation]), duplicates, timedOut, unavailable
+    }
+
+    func nextPage(excluding ids: Set<String>) async -> Page {
         if web.url == nil { openHome() }
         return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false)
     }
 
-    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool) async -> [YouTubeRecommendation]? {
-        guard let reader = Self.reader else { return nil }
+    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool) async -> Page {
+        guard let reader = Self.reader else { return .unavailable }
         var seen = ids
         var rows: [YouTubeRecommendation] = []
         var readHome = false
-        let timeout = ContinuousClock.now.advanced(by: .seconds(interactive ? 600 : 30))
-        var deadline = interactive ? timeout : ContinuousClock.now.advanced(by: .seconds(12))
-        while !Task.isCancelled, ContinuousClock.now < deadline {
-            let result = try? await web.callAsyncJavaScript(
-                "return " + reader, arguments: ["excludedIDs": Array(seen), "pageSize": limit - rows.count],
+        var duplicates = false
+        var pending = false
+        let timeout = ContinuousClock.now.advanced(by: .seconds(interactive ? 600 : 45))
+        var idleDeadline = timeout
+        while !Task.isCancelled, ContinuousClock.now < timeout {
+            let value = try? await web.callAsyncJavaScript(
+                "return " + reader, arguments: ["excludedIDs": Array(seen), "pageSize": limit - rows.count,
+                                                "scrollForward": !interactive],
                 in: nil, contentWorld: .page
-            ) as? String
-            if result == "signed-out" {
-                if !interactive || readHome { return nil }
-            } else if let result {
+            )
+            if value as? String == "signed-out" {
+                if !interactive || readHome { return .unavailable }
+            } else if let status = value as? [String: Any], let json = status["rows"] as? String {
+                let batch = YouTubeRecommendation.decode(Data(json.utf8))
+                pending = status["pending"] as? Bool == true
+                duplicates = status["duplicates"] as? Bool == true
+                if !interactive && (!readHome || !batch.isEmpty || pending) {
+                    idleDeadline = ContinuousClock.now.advanced(by: .seconds(15))
+                } else if interactive && !batch.isEmpty {
+                    idleDeadline = ContinuousClock.now.advanced(by: .seconds(6))
+                }
                 readHome = true
-                let batch = YouTubeRecommendation.decode(Data(result.utf8))
                 for row in batch where seen.insert(row.id).inserted { rows.append(row) }
-                if rows.count == limit { return rows }
-                if !batch.isEmpty {
-                    deadline = min(timeout, ContinuousClock.now.advanced(by: .seconds(6)))
-                }
-                if !interactive {
-                    _ = try? await web.evaluateJavaScript("""
-                        (function () {
-                            const continuation = document.querySelector('ytd-continuation-item-renderer, ytm-continuation-item-renderer');
-                            if (continuation && continuation.getClientRects().length) {
-                                continuation.scrollIntoView({block: 'center'});
-                            } else {
-                                window.scrollBy(0, Math.max(600, window.innerHeight));
-                            }
-                        })()
-                        """)
-                }
+                if rows.count == limit || ContinuousClock.now >= idleDeadline { break }
             }
-            do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return .unavailable }
         }
-        guard !Task.isCancelled, readHome else { return nil }
-        return rows
+        guard !Task.isCancelled else { return .unavailable }
+        if !rows.isEmpty { return .added(rows) }
+        if readHome, duplicates, !pending { return .duplicates }
+        return .timedOut
     }
 }
 

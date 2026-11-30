@@ -163,7 +163,7 @@ struct YouTubeRecommendationShelf: View {
     @State private var refreshFailed = false
 
     var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad, let environment, !environment.settingsManager.incognitoModeEnabled {
+        if let environment, !environment.settingsManager.incognitoModeEnabled {
             let navigation = environment.navigationCoordinator
             let store = navigation.youtubeRecommendations
             let rows = store.rows
@@ -296,11 +296,16 @@ struct YouTubeRecommendationShelf: View {
                 guard !Task.isCancelled, pageRequest == request, selecting else { return }
                 pageRequest = nil
                 guard store.revision == revision, !environment.settingsManager.incognitoModeEnabled else { return }
-                if let more { store.append(more) } else { pageMessage = "home.youtube.moreFailed" }
+                switch more {
+                case let .added(rows): store.append(rows)
+                case .duplicates: pageMessage = "home.youtube.duplicates"
+                case .timedOut: pageMessage = "home.youtube.pageTimedOut"
+                case .unavailable: pageMessage = "home.youtube.moreFailed"
+                }
             }
             .onChange(of: store.revision) {
                 if selecting, let count = store.lastAppendCount {
-                    pageMessage = count == 0 ? "home.youtube.noMore" : nil
+                    pageMessage = count == 0 ? "home.youtube.noMore" : "home.youtube.added \(count)"
                 } else if selecting {
                     endSelection(in: store)
                 }

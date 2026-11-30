@@ -19,9 +19,11 @@
     // Keep unconsumed cards from a mounted continuation, including its tail
     // when a native page ends partway through the grid.
     const limit = observe ? 1600 : requested;
+    let duplicates = false;
     function add(id, value) {
+        if (state.seen.has(id)) { duplicates = true; return; }
         const title = (value || "").trim().replace(/\s+/g, " ");
-        if (rows.size < limit && /^[\w-]{11}$/.test(id || "") && !state.seen.has(id) && !rows.has(id) && title && !/^[\d: ]+$/.test(title)) {
+        if (rows.size < limit && /^[\w-]{11}$/.test(id || "") && !rows.has(id) && title && !/^[\d: ]+$/.test(title)) {
             rows.set(id, {id, title: Array.from(title).slice(0, 140).join("")});
         }
     }
@@ -72,5 +74,21 @@
         state.observer.observe(document.documentElement, {childList: true, subtree: true});
         window[key] = state;
     }
-    return JSON.stringify(Array.from(rows.values()).slice(0, requested));
+    const batch = JSON.stringify(Array.from(rows.values()).slice(0, requested));
+    if (typeof scrollForward === "undefined") return batch;
+    let pending = false;
+    if (scrollForward && rows.size < requested) {
+        const markers = document.querySelectorAll("ytd-continuation-item-renderer, ytm-continuation-item-renderer");
+        // Old continuations can remain mounted above the current viewport.
+        const next = Array.from(markers).reverse().find(el =>
+            el.getClientRects().length && el.getBoundingClientRect().bottom >= 0 &&
+            !el.closest?.("[hidden], [aria-hidden='true'], #secondary, ytd-comments"));
+        if (next) {
+            next.scrollIntoView({block: "end"});
+            pending = true;
+        } else {
+            window.scrollBy(0, Math.max(600, window.innerHeight));
+        }
+    }
+    return {rows: batch, pending, duplicates};
 })()

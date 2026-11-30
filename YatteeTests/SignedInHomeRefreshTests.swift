@@ -97,14 +97,47 @@ struct SignedInHomeRefreshTests {
         try #require(rows.count == 28)
         for size in [50, 50, 4] {
             let next = await feed.nextPage(excluding: Set(rows.map(\.id)))
-            let page = try #require(next)
+            guard case let .added(page) = next else { Issue.record("Expected another page"); return }
             #expect(page.count == size)
             rows += page
         }
         #expect(rows.map(\.id) == (0..<132).map { String(format: "%011d", $0) })
         _ = try await feed.web.evaluateJavaScript("window.ytcfg.get = () => false; true")
         let signedOut = await feed.nextPage(excluding: Set(rows.map(\.id)))
-        #expect(signedOut == nil)
+        guard case .unavailable = signedOut else { Issue.record("Expected signed-out result"); return }
+    }
+
+    @Test func slowMobileContinuationBelowOldMarkerStillLoads() async throws {
+        let feed = YouTubeHomeFeed()
+        feed.web.loadHTMLString("""
+            <meta name="viewport" content="width=device-width">
+            <a href="/watch?v=00000000000">Already imported</a>
+            <ytm-continuation-item-renderer style="display:block;height:4px"></ytm-continuation-item-renderer>
+            <div style="height:6000px"></div>
+            <ytm-continuation-item-renderer style="display:block;height:4px"></ytm-continuation-item-renderer>
+            <script>
+            window.ytcfg = {get: () => true};
+            window.addEventListener('scroll', () => {
+                if (!window.started && window.scrollY > 2000) {
+                    window.started = true;
+                    setTimeout(() => {
+                        for(let i=1;i<=50;i++) {
+                            const a = document.createElement('a');
+                            a.href = '/watch?v='+String(i).padStart(11,'0');
+                            a.textContent = 'Video '+i;
+                            document.body.appendChild(a);
+                        }
+                    }, 13500);
+                }
+            });
+            </script>
+            """, baseURL: URL(string: "https://m.youtube.com/"))
+        // Wait for WKWebView to commit this document before asking for a continuation.
+        _ = await feed.collect(interactive: true)
+        let result = await feed.nextPage(excluding: ["00000000000"])
+        guard case let .added(rows) = result else { Issue.record("Missed delayed mobile page"); return }
+        #expect(rows.count == 50)
+        #expect(rows.first?.id == "00000000001")
     }
 
     @Test func safariContinuationPreservesEarlierRowsAndCachesUnseenCards() throws {

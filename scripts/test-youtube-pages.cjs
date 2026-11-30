@@ -271,3 +271,30 @@ test("continued Home reads skip old cards before applying the fifty-card limit",
         context.excludedIDs.push(...rows.map(row => row.id));
     }
 });
+
+test("pagination advances past a stale sentinel and keeps waiting for a slow continuation", () => {
+    const scrolled = [];
+    const marker = (name, bottom) => ({
+        getClientRects: () => [{}], getBoundingClientRect: () => ({bottom}),
+        scrollIntoView: () => scrolled.push(name)
+    });
+    const markers = [marker("old", -100), marker("next", 3000)];
+    const link = (id) => ({
+        href: "/watch?v=" + id, innerText: "Video " + id, getClientRects: () => [{}],
+        closest: () => null, getAttribute: () => null
+    });
+    const links = [link("00000000001")];
+    const ctx = {
+        URL, location: new URL("https://m.youtube.com/"), pageSize: 1, scrollForward: true,
+        excludedIDs: ["00000000001"], window: {ytcfg: {get: () => true}, innerHeight: 800},
+        document: {querySelectorAll: s => s === "a[href]" ? links : markers}
+    };
+    const read = () => vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), ctx);
+    const first = read();
+    assert.deepEqual(scrolled, ["next"]);
+    assert.equal(first.pending, true);
+    assert.equal(first.duplicates, true);
+    links.push(link("00000000002"));
+    assert.equal(JSON.parse(read().rows)[0].id, "00000000002");
+    assert.deepEqual(scrolled, ["next"]);
+});
