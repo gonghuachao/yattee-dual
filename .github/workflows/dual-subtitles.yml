@@ -230,6 +230,7 @@ jobs:
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/home-download.xcresult" | jq -e '.passedTests >= 7 and .failedTests == 0'
 
       - name: Swipe the player edges and read back volume and screen brightness
+        if: ${{ !cancelled() }}
         run: |
           export IPAD_SIMULATOR=$(xcrun simctl list devices booted -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe

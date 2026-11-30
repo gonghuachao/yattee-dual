@@ -200,61 +200,7 @@ struct PlayerControlsView: View {
 
     var body: some View {
         let _ = PerfCounter.body("PlayerControlsView")
-        GeometryReader { geometry in
-
-            ZStack {
-                // Gesture overlay (active when controls are hidden)
-                gestureOverlayLayer(geometry: geometry)
-
-                // Tap to show/hide controls (fallback when gestures disabled)
-                if !gesturesEffectivelyEnabled {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            toggleControlsVisibility()
-                        }
-                        .allowsHitTesting(playerState.playbackState != .ended && !playerState.isFailed)
-                }
-
-                // Controls overlay
-                controlsOverlay
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(shouldShowControls ? 1 : 0)
-                    .allowsHitTesting(shouldShowControls)
-                    .modifier(ControlsThemeModifier(theme: activeLayout.globalSettings.theme))
-
-                // Gesture feedback overlays
-                gestureFeedbackLayer(geometry: geometry)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .simultaneousGesture(PlayerSidePan(
-                region: { point in
-                    guard !playerState.isControlsLocked, !playerState.isFailed, playerState.playbackState != .ended,
-                          let frames = appEnvironment?.navigationCoordinator.playerSideSliderFrames else { return nil }
-                    for leading in [true, false] {
-                        guard let rect = frames[leading], rect.contains(point) else { continue }
-                        let type = leading ? activeLayout.centerSettings.leftSlider : activeLayout.centerSettings.rightSlider
-                        if type != .disabled { return (type, rect.height) }
-                    }
-                    return nil
-                },
-                changed: { type, delta in
-                    let binding = sliderValue(type)
-                    if sideDragStart == nil {
-                        sideDragStart = binding.wrappedValue
-                        appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = true
-                        cancelHideTimer()
-                        showControls = true
-                    }
-                    binding.wrappedValue = min(1, max(0, (sideDragStart ?? binding.wrappedValue) - delta))
-                },
-                ended: {
-                    sideDragStart = nil
-                    appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = false
-                    resetHideTimer()
-                }
-            ))
-        }
+        playerSurface
         .animation(.easeInOut(duration: 0.2), value: shouldShowControls)
         .onChange(of: playerState.playbackState) { oldState, newState in
             // When playback starts after being paused/loading, start hide timer if controls are showing
@@ -345,6 +291,71 @@ struct PlayerControlsView: View {
         .sheet(isPresented: $showingChaptersSheet) {
             chaptersSheet
         }
+    }
+
+    private var playerSurface: some View {
+        GeometryReader { geometry in
+
+            ZStack {
+                // Gesture overlay (active when controls are hidden)
+                gestureOverlayLayer(geometry: geometry)
+
+                // Tap to show/hide controls (fallback when gestures disabled)
+                if !gesturesEffectivelyEnabled {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            toggleControlsVisibility()
+                        }
+                        .allowsHitTesting(playerState.playbackState != .ended && !playerState.isFailed)
+                }
+
+                // Controls overlay
+                controlsOverlay
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .opacity(shouldShowControls ? 1 : 0)
+                    .allowsHitTesting(shouldShowControls)
+                    .modifier(ControlsThemeModifier(theme: activeLayout.globalSettings.theme))
+
+                // Gesture feedback overlays
+                gestureFeedbackLayer(geometry: geometry)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .simultaneousGesture(sidePan)
+        }
+    }
+
+    private var sidePan: PlayerSidePan {
+        PlayerSidePan(region: sideRegion, changed: adjustSide, ended: endSideAdjustment)
+    }
+
+    private func sideRegion(_ point: CGPoint) -> (SideSliderType, CGFloat)? {
+        guard !playerState.isControlsLocked, !playerState.isFailed, playerState.playbackState != .ended,
+              let frames = appEnvironment?.navigationCoordinator.playerSideSliderFrames else { return nil }
+        for leading in [true, false] {
+            guard let rect = frames[leading], rect.contains(point) else { continue }
+            let type = leading ? activeLayout.centerSettings.leftSlider : activeLayout.centerSettings.rightSlider
+            if type != .disabled { return (type, rect.height) }
+        }
+        return nil
+    }
+
+    private func adjustSide(_ type: SideSliderType, _ delta: Double) {
+        let binding = sliderValue(type)
+        if sideDragStart == nil {
+            sideDragStart = binding.wrappedValue
+            appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = true
+            cancelHideTimer()
+            showControls = true
+        }
+        binding.wrappedValue = min(1, max(0, (sideDragStart ?? binding.wrappedValue) - delta))
+    }
+
+    private func endSideAdjustment() {
+        guard sideDragStart != nil else { return }
+        sideDragStart = nil
+        appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = false
+        resetHideTimer()
     }
 
     // MARK: - Track Selector Sheets
