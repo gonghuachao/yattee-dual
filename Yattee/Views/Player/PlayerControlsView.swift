@@ -1835,7 +1835,8 @@ private struct HostWindowReader: UIViewRepresentable {
             return selected != nil
         }
 
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard recognizer === pan else { return super.gestureRecognizerShouldBegin(recognizer) }
             let velocity = pan.velocity(in: observedWindow)
             return selected != nil && abs(velocity.y) > abs(velocity.x)
         }
