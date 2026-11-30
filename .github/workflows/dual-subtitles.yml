@@ -111,17 +111,7 @@ jobs:
           test "$#" -eq 1 && test -f "$1"
           echo "IPAD_TEST_PLAN=$1" >> "$GITHUB_ENV"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
-      - name: Open a completed ordinary download and verify local bilingual playback
-        if: matrix.platform == 'iPad-simulator'
-        run: |
-          python3 -B scripts/ipad_playback_input.py offline &
-          tap_pid=$!
-          trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
-          bash scripts/wait-for-ipad-input.sh offline "$tap_pid"
-          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeOfflinePlaybackTests
-          wait "$tap_pid"
-          container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
-          test "$(cat "$container/Documents/offline-verified")" = verified
+      # Exercise the network source before creating the preferred offline copy.
       - name: Open the imported recommendation, seek, reopen and play the ordered list
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: |
@@ -135,6 +125,17 @@ jobs:
           for proof in cold-brew-verified long-seek-reopen-verified ordered-playback-verified; do
             test "$(cat "$container/Documents/$proof")" = verified
           done
+      - name: Open a completed ordinary download and verify local bilingual playback
+        if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
+        run: |
+          python3 -B scripts/ipad_playback_input.py offline &
+          tap_pid=$!
+          trap 'kill "$tap_pid" 2>/dev/null || true' EXIT
+          bash scripts/wait-for-ipad-input.sh offline "$tap_pid"
+          xcodebuild test-without-building -xctestrun "$IPAD_TEST_PLAN" -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/YouTubeOfflinePlaybackTests
+          wait "$tap_pid"
+          container=$(xcrun simctl get_app_container "$IPAD_SIMULATOR" com.gonghuachao.yattee.dual data)
+          test "$(cat "$container/Documents/offline-verified")" = verified
       - name: Relaunch the app and check the saved position and active subtitles
         if: always() && !cancelled() && matrix.platform == 'iPad-simulator' && env.IPAD_TEST_PLAN != ''
         run: |
