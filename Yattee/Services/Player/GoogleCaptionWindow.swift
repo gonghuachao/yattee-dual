@@ -120,10 +120,11 @@ actor GoogleCaptionWindow {
         // Limit file rendering even after a complete offline translation populated the cache.
         let displayThrough = t + 6000
         while missing < cues.count, snapshot.chinese[missing] != nil, cues[missing].start <= displayThrough { missing += 1 }
-        if missing > first {
+        let needsTranslation = missing < cues.count && cues[missing].start <= t + lowWater
+        if missing > first, opening || !needsTranslation {
             try await publishRun(snapshot.chinese, end: missing)
         }
-        guard missing < cues.count, cues[missing].start <= t + lowWater else { return nextRefresh(missing) }
+        guard needsTranslation else { return nextRefresh(missing) }
 
         let horizon = t + (opening ? 2000 : 3200)
         let maxRows = opening ? 6 : 14

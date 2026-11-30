@@ -56,9 +56,11 @@ import Testing
         playback.follow(12, isPlaying: false)
         playback.follow(13, isPlaying: false)
         #expect(await requests.batches.count == 1)
-        let opening = playback.prepared
         playback.follow(13)
-        try await until { playback.prepared != opening }
+        try await until {
+            guard let file = playback.prepared?.url, let content = try? String(contentsOf: file, encoding: .utf8) else { return false }
+            return content.contains("中文 Sentence 8.")
+        }
         #expect(await requests.batches == [[0, 500, 1000, 1500], [2000, 2500, 3000, 3500, 4000]])
     }
 
