@@ -426,6 +426,7 @@ def check_topic_sidebar():
     else:
         raise RuntimeError("Add topic missing from iPad sidebar")
     requested="Field composition"
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim], input=requested, text=True, check=True, timeout=20)
     for _ in range(4):
         node=field(nodes)
         if not node: raise RuntimeError("Missing topic name field")
@@ -433,7 +434,8 @@ def check_topic_sidebar():
         time.sleep(.4)
         # Select all before retrying so a delayed receipt cannot duplicate text.
         axe("key-combo","--modifiers","227","--key","4")
-        axe("type",requested)
+        # Paste a complete value: individual synthetic keystrokes can be dropped.
+        axe("key-combo","--modifiers","227","--key","25")
         nodes=wait_screen(lambda ns: any(n.get("AXValue")==requested or n.get("AXLabel")==requested for n in ns),6)
         if nodes: break
         nodes=screen()
