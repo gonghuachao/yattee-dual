@@ -8,17 +8,68 @@
 import Foundation
 
 enum OfflineBilingualCaptions {
-    static func document(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool, background: BilingualSubtitleBackground = .perLine) async throws -> String {
-        guard let english = DualSubtitlePreferences.match("en", in: captions) else {
+    enum Prepared: Equatable, Sendable {
+        case bilingual(String)
+        case single(vtt: String, language: String)
+    }
+
+    static func prepare(captions: [Caption], session: URLSession, videoID: String, useSonnet: Bool,
+                        background: BilingualSubtitleBackground = .perLine, requireBilingual: Bool = false) async throws -> Prepared? {
+        try Task.checkCancellation()
+        let published = captions.filter { !$0.isTranslation }
+        let english = DualSubtitlePreferences.match("en", in: published)
+        let chinese = DualSubtitlePreferences.match("zh-Hans", in: published)
+        // Only a subtitle-only repair requires a complete bilingual file.
+        if requireBilingual && english == nil {
             throw DownloadError.downloadFailed(String(localized: "offline.noEnglish"))
         }
-        func read(_ caption: Caption) async throws -> String {
-            let raw = try await YouTubeTranslatedCaptions.read(caption.url, session: session)
-            return try YouTubeTimedTranscript.webVTT(raw, language: caption.languageCode)
+
+        let candidates = [english, chinese].compactMap { $0 } + published
+        var attempted = Set<URL>()
+        for caption in candidates where attempted.insert(caption.url).inserted {
+            try Task.checkCancellation()
+            let original: String
+            do {
+                original = try await read(caption, session: session)
+            } catch {
+                try propagateCancellation(error)
+                if requireBilingual { throw error }
+                continue
+            }
+
+            if caption == english {
+                do {
+                    let document = try await bilingual(original: original, english: caption, chinese: chinese,
+                                                       session: session, videoID: videoID, useSonnet: useSonnet, background: background)
+                    try Task.checkCancellation()
+                    return .bilingual(document)
+                } catch {
+                    try propagateCancellation(error)
+                    if requireBilingual { throw error }
+                }
+            }
+            return .single(vtt: original, language: caption.languageCode)
         }
-        let original = try await read(english)
-        if !useSonnet, let chinese = DualSubtitlePreferences.match("zh-Hans", in: captions),
-           let subtitle = try? await read(chinese), YouTubeTranslatedCaptions.verified(subtitle, target: "zh-Hans") {
+        return nil
+    }
+
+    private static func propagateCancellation(_ error: Error) throws {
+        try Task.checkCancellation()
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+    }
+
+    private static func read(_ caption: Caption, session: URLSession) async throws -> String {
+        let raw = try await YouTubeTranslatedCaptions.read(caption.url, session: session)
+        try Task.checkCancellation()
+        let vtt = try YouTubeTimedTranscript.webVTT(raw, language: caption.languageCode)
+        guard !BilingualSubtitleDocument.cues(vtt).isEmpty else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
+        return vtt
+    }
+
+    private static func bilingual(original: String, english: Caption, chinese: Caption?, session: URLSession, videoID: String,
+                                  useSonnet: Bool, background: BilingualSubtitleBackground) async throws -> String {
+        if !useSonnet, let chinese,
+           let subtitle = try? await read(chinese, session: session), YouTubeTranslatedCaptions.verified(subtitle, target: "zh-Hans") {
             return try BilingualSubtitleDocument.render(primary: original, secondary: subtitle, background: background)
         }
         if !useSonnet, let chinese = try? await YouTubeTranslatedCaptions.fetch(videoID: videoID, source: english, target: "zh-Hans") {

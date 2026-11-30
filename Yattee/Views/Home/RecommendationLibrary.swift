@@ -55,7 +55,7 @@ struct LaterAndOfflineActions: View {
         } label: { Label("library.watchLater", systemImage: "clock") }
         let preparing = downloads.preparingBilingual.contains(video.id)
         let downloaded = downloads.download(for: video.id).map { item in
-            item.status == .completed && downloads.hasBilingualFile(item)
+            item.status == .completed
         } ?? false
         Button {
             Task { await Self.download(video, in: app) }
@@ -76,7 +76,7 @@ struct LaterAndOfflineActions: View {
             try await app.downloadManager.autoEnqueue(video, preferredQuality: quality == .ask ? .hd720p : quality,
                 preferredAudioLanguage: app.settingsManager.preferredAudioLanguage, preferredSubtitlesLanguage: nil,
                 includeSubtitles: false, contentService: app.contentService, instance: instance, bilingualOffline: true)
-            if app.downloadManager.downloadedVideoIDs.contains(video.id) {
+            if let item = app.downloadManager.download(for: video.id), item.status == .completed {
                 app.toastManager.showSuccess(String(localized: "offline.ready"))
             }
         } catch { app.toastManager.showInfo(String(localized: "download.error.title"), subtitle: error.localizedDescription) }

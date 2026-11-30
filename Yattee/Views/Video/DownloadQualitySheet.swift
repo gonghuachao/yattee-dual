@@ -834,17 +834,17 @@ struct DownloadQualitySheet: View {
                     details: "fetched: \(fetchedStoryboards?.count ?? 0), preferred: \(preferredStoryboard?.width ?? 0)x\(preferredStoryboard?.height ?? 0), sheets: \(preferredStoryboard?.storyboardCount ?? 0)"
                 )
 
-                let document = downloadBilingual ? try await downloadManager.makeBilingualDocument(for: videoForDownload, captions: availableCaptions) : nil
+                let document = downloadBilingual ? try await downloadManager.prepareOfflineCaptions(for: videoForDownload, captions: availableCaptions) : nil
                 try await downloadManager.enqueue(
                     videoForDownload,
                     quality: videoStream.qualityLabel,
                     formatID: videoStream.format,
                     streamURL: videoStream.url,
                     audioStreamURL: audioURL,
-                    captionURL: selectedCaption?.url,
-                    bilingualDocument: document,
+                    captionURL: downloadBilingual ? nil : selectedCaption?.url,
+                    preparedCaptions: document,
                     audioLanguage: audioLang,
-                    captionLanguage: selectedCaption?.languageCode,
+                    captionLanguage: downloadBilingual ? nil : selectedCaption?.languageCode,
                     httpHeaders: videoStream.httpHeaders,
                     storyboard: preferredStoryboard,
                     dislikeCount: dislikeCount,

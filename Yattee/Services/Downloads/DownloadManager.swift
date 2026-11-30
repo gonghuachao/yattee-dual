@@ -291,7 +291,9 @@ final class DownloadManager: NSObject {
         if bilingualOffline, let existing = completedDownloads.first(where: { $0.videoID == video.id }) {
             guard !hasBilingualFile(existing) else { return }
             let captions = try await contentService.captions(videoID: video.id.videoID, instance: instance)
-            let document = try await makeBilingualDocument(for: video, captions: captions)
+            guard case let .bilingual(document) = try await prepareOfflineCaptions(for: video, captions: captions, requireBilingual: true) else {
+                throw DownloadError.downloadFailed(String(localized: "offline.noEnglish"))
+            }
             try Task.checkCancellation()
             // The user can delete a download while its subtitles are being prepared.
             guard let index = completedDownloads.firstIndex(where: { $0.id == existing.id }) else { throw CancellationError() }
@@ -359,7 +361,7 @@ final class DownloadManager: NSObject {
         }
 
         if bilingualOffline && videoStream.isVideoOnly && audioStream == nil { throw DownloadError.noStreamAvailable }
-        let bilingualDocument = bilingualOffline ? try await makeBilingualDocument(for: video, captions: captions) : nil
+        let prepared = bilingualOffline ? try await prepareOfflineCaptions(for: video, captions: captions) : nil
         // Get storyboard
         let storyboard = storyboards.highest()
 
@@ -374,7 +376,7 @@ final class DownloadManager: NSObject {
             streamURL: videoStream.url,
             audioStreamURL: videoStream.isVideoOnly ? audioStream?.url : nil,
             captionURL: caption?.url,
-            bilingualDocument: bilingualDocument,
+            preparedCaptions: prepared,
             audioLanguage: audioStream?.audioLanguage,
             captionLanguage: caption?.languageCode,
             httpHeaders: videoStream.httpHeaders,
@@ -402,12 +404,12 @@ final class DownloadManager: NSObject {
             && DualSubtitlePreferences.languageKey(preferences.secondaryLanguage) == "zh-Hans"
     }
 
-    func makeBilingualDocument(for video: Video, captions: [Caption]) async throws -> String {
+    func prepareOfflineCaptions(for video: Video, captions: [Caption], requireBilingual: Bool = false) async throws -> OfflineBilingualCaptions.Prepared? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let preferences = subtitleSettings?.dualSubtitlePreferences
-        return try await OfflineBilingualCaptions.document(captions: captions, session: session, videoID: video.id.videoID,
-            useSonnet: preferences?.useSonnet == true, background: preferences?.background ?? .perLine)
+        return try await OfflineBilingualCaptions.prepare(captions: captions, session: session, videoID: video.id.videoID,
+            useSonnet: preferences?.useSonnet == true, background: preferences?.background ?? .perLine, requireBilingual: requireBilingual)
     }
 
     private(set) var preparingBilingual = Set<VideoID>()
@@ -701,7 +703,7 @@ final class DownloadManager: NSObject {
         streamURL: URL,
         audioStreamURL: URL? = nil,
         captionURL: URL? = nil,
-        bilingualDocument: String? = nil,
+        preparedCaptions: OfflineBilingualCaptions.Prepared? = nil,
         audioLanguage: String? = nil,
         captionLanguage: String? = nil,
         httpHeaders: [String: String]? = nil,
@@ -724,6 +726,13 @@ final class DownloadManager: NSObject {
             throw DownloadError.alreadyDownloaded
         }
 
+        try Task.checkCancellation()
+        let savedLanguage: String?
+        if case let .single(_, language) = preparedCaptions {
+            savedLanguage = language
+        } else {
+            savedLanguage = captionLanguage
+        }
         var download = Download(
             video: video,
             quality: quality,
@@ -732,7 +741,7 @@ final class DownloadManager: NSObject {
             audioStreamURL: audioStreamURL,
             captionURL: captionURL,
             audioLanguage: audioLanguage,
-            captionLanguage: captionLanguage,
+            captionLanguage: savedLanguage,
             httpHeaders: httpHeaders,
             storyboard: storyboard,
             dislikeCount: dislikeCount,
@@ -743,7 +752,17 @@ final class DownloadManager: NSObject {
             audioBitrate: audioBitrate
         )
 
-        if let bilingualDocument { try installBilingual(bilingualDocument, in: &download) }
+        switch preparedCaptions {
+        case let .bilingual(document):
+            try installBilingual(document, in: &download)
+        case let .single(vtt, _):
+            let name = download.id.uuidString + "_caption.vtt"
+            try vtt.write(to: downloadsDirectory().appendingPathComponent(name), atomically: true, encoding: .utf8)
+            download.localCaptionPath = name
+            download.captionProgress = 1
+        case nil:
+            break
+        }
         activeDownloads.append(download)
         downloadingVideoIDs.insert(download.videoID)
         downloadProgressByVideo[download.videoID] = DownloadProgressInfo(progress: 0, isIndeterminate: true)
