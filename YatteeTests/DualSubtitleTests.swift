@@ -202,4 +202,76 @@ struct DualSubtitleTests {
     }
 }
 
+@Suite("Bilingual subtitle viewport")
+struct ViewportSubtitleTests {
+    @MainActor @Test func filledIPadKeepsGlyphsInsideTheRowBackdrop() async throws {
+        let ass = try BilingualSubtitleDocument.render(
+            primary: [.init(start: 0, end: 900, text: "When you return to the beginning of this long sentence, every word should still be visible.")],
+            secondary: [.init(start: 0, end: 900, text: "暂停播放时，两行字幕应当居中显示在进度条上方。")])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("ass")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ass.write(to: file, atomically: true, encoding: .utf8)
+        let movie = try #require(Bundle(for: SubtitleFixtureBundle.self).url(forResource: "CaptionViewport", withExtension: "mp4"))
+        let client = MPVClient()
+        try client.initialize()
+        defer { client.destroy() }
+        client.setProperty("vo", "null")
+        client.setProperty("hwdec", "no")
+        try client.loadFile(movie)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        var added = false
+        while ContinuousClock.now < deadline {
+            if !added, let tracks = await client.getStringAsync("track-list"),
+               MPVClient.parseTrackList(tracks).contains(where: { $0.type == .video }) {
+                client.addSubtitleAsync(file)
+                client.play()
+                added = true
+            }
+            if added, let text = await client.getStringAsync("sub-text"), text.contains("进度条"),
+               let frame = client.subtitleFrame() {
+                var englishPixels = 0, chinesePixels = 0, uncovered = 0
+                var firstX = frame.width, lastX = 0, lastY = 0
+                for y in (frame.height / 2)..<frame.height {
+                    var paperLeft = frame.width, paperRight = -1
+                    var inkLeft = frame.width, inkRight = -1
+                    for x in 0..<frame.width {
+                        let i = y * frame.stride + x * 4
+                        let b = frame.bgr0[i], g = frame.bgr0[i + 1], r = frame.bgr0[i + 2]
+                        if max(b, g, r) < 80 { paperLeft = min(paperLeft, x); paperRight = x }
+                        guard g > 185, r > 185 else { continue }
+                        if b < 100 { englishPixels += 1 } else if b > 185 { chinesePixels += 1 } else { continue }
+                        inkLeft = min(inkLeft, x)
+                        inkRight = x
+                    }
+                    if inkRight >= 0 {
+                        if inkLeft <= paperLeft || inkRight >= paperRight { uncovered += 1 }
+                        firstX = min(firstX, inkLeft)
+                        lastX = max(lastX, inkRight)
+                        lastY = y
+                    }
+                }
+                if englishPixels > 40 && chinesePixels > 40 {
+                    #expect(uncovered == 0)
+                    #expect(firstX > frame.width / 32 && lastX < frame.width * 31 / 32)
+                    #expect(lastY < frame.height * 9 / 10)
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        Issue.record("Timed out waiting for both rendered subtitle colors")
+    }
+
+    @Test func existingDownloadsUpgradeTheirLayoutInEveryBackgroundMode() throws {
+        for style in BilingualSubtitleBackground.allCases {
+            let current = try BilingualSubtitleDocument.render(primary: [.init(start: 0, end: 900, text: "Legacy")],
+                secondary: [.init(start: 0, end: 900, text: "旧字幕")], background: style)
+            let old = current.replacingOccurrences(of: "LayoutResX: 1280\nLayoutResY: 720\n", with: "")
+            let updated = try #require(BilingualSubtitleDocument.restyled(old, background: style))
+            #expect(updated == current)
+            #expect(BilingualSubtitleDocument.restyled(updated, background: style) == nil)
+        }
+    }
+}
+
 private final class SubtitleFixtureBundle: NSObject {}

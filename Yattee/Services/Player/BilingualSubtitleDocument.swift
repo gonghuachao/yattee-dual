@@ -109,6 +109,11 @@ enum BilingualSubtitleDocument {
         try render(primary: cues(primary), secondary: cues(secondary), background: background)
     }
 
+    // Text metrics and ASS vector drawings must use the same authored aspect ratio.
+    // Otherwise libass scales glyph widths against the cropped frame but draws the
+    // fitted backing at script width, clipping long centered rows on iPad.
+    private static let layoutResolution = "LayoutResX: 1280\nLayoutResY: 720"
+
     private static func header(_ background: BilingualSubtitleBackground) -> String {
         """
         [Script Info]
@@ -116,6 +121,7 @@ enum BilingualSubtitleDocument {
         ScriptType: v4.00+
         PlayResX: 1280
         PlayResY: 720
+        \(layoutResolution)
         WrapStyle: 2
         ScaledBorderAndShadow: yes
         [V4+ Styles]
@@ -158,7 +164,8 @@ enum BilingualSubtitleDocument {
     private static func events(_ rows: [Row], columns: String, background: BilingualSubtitleBackground) -> String {
         guard let maxWidth = rows.map(\.width).max() else { return "" }
         let height = rows.count * 44 + 22
-        let top = 706 - height
+        // Keep the lowest row above the landscape transport bar, including when paused.
+        let top = 654 - height
         func panel(width w: Int, height h: Int, y: Int, radius r: Int) -> String {
             let k = r / 2
             let path = "m \(r) 0 l \(w-r) 0 b \(w-k) 0 \(w) \(k) \(w) \(r) l \(w) \(h-r) b \(w) \(h-k) \(w-k) \(h) \(w-r) \(h) l \(r) \(h) b \(k) \(h) 0 \(h-k) 0 \(h-r) l 0 \(r) b 0 \(k) \(k) 0 \(r) 0"
@@ -208,6 +215,7 @@ enum BilingualSubtitleDocument {
     static func restyled(_ ass: String, background: BilingualSubtitleBackground) -> String? {
         guard ass.hasPrefix("[Script Info]"), ass.contains("Style: Base,Helvetica Neue,33,") else { return nil }
         if ass.contains("; Yattee bilingual background: \(background.rawValue)\n"),
+           ass.contains(layoutResolution + "\n"),
            background != .perLine || ass.contains("; Centered row backdrop v2\n") { return nil }
         let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
         let chineseFont = measurementFont(makeChineseFont())
