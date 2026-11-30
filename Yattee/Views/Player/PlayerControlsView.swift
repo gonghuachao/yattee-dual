@@ -74,6 +74,7 @@ struct PlayerControlsView: View {
 
     /// Callback when volume changes (value 0.0-1.0)
     var onVolumeChanged: ((Float) -> Void)? = nil
+    var setScreenBrightness: @MainActor (Double, UIScreen?) -> Void = PlayerBrightness.set
     /// Callback when mute state toggles
     var onMuteToggled: (() -> Void)? = nil
 
@@ -244,7 +245,7 @@ struct PlayerControlsView: View {
             // Sync local controls visibility to playerState for other views to observe
             playerState.controlsVisible = newValue ?? (playerState.playbackState == .paused)
         }
-        .background(HostWindowReader { window in
+        .background(HostWindowReader(sidePan: sidePan) { window in
             guard window !== hostWindow else { return }
             hostWindow = window
             currentSafeArea = windowSafeArea
@@ -321,7 +322,6 @@ struct PlayerControlsView: View {
                 gestureFeedbackLayer(geometry: geometry)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .gesture(sidePan)
         }
     }
 
@@ -1674,7 +1674,7 @@ struct PlayerControlsView: View {
             newValue = 0.0
         }
 
-        PlayerBrightness.set(newValue, for: hostScreen)
+        setScreenBrightness(newValue, hostScreen)
         currentBrightness = newValue
     }
 
@@ -1694,7 +1694,7 @@ struct PlayerControlsView: View {
             })
         case .brightness:
             Binding(get: { currentBrightness }, set: { value in
-                PlayerBrightness.set(value, for: hostScreen)
+                setScreenBrightness(value, hostScreen)
                 currentBrightness = value
             })
         case .disabled:
@@ -1704,55 +1704,10 @@ struct PlayerControlsView: View {
 }
 
 /// Recognize a vertical stroke from either configured wing, even when the controls are hidden.
-private struct PlayerSidePan: UIGestureRecognizerRepresentable {
+private struct PlayerSidePan {
     var region: (CGPoint) -> (SideSliderType, CGFloat)?
     var changed: (SideSliderType, Double) -> Void
     var ended: () -> Void
-
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var region: (CGPoint) -> (SideSliderType, CGFloat)?
-        var selected: (SideSliderType, CGFloat)?
-        init(region: @escaping (CGPoint) -> (SideSliderType, CGFloat)?) { self.region = region }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            selected = region(touch.location(in: touch.window))
-            return selected != nil
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, selected != nil else { return false }
-            let velocity = pan.velocity(in: pan.view)
-            return abs(velocity.y) > abs(velocity.x)
-        }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(region: region) }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.minimumNumberOfTouches = 1
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        return pan
-    }
-
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        context.coordinator.region = region
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
-        switch pan.state {
-        case .began, .changed, .ended:
-            if let (type, height) = context.coordinator.selected {
-                changed(type, pan.translation(in: pan.view).y / max(1, height))
-            }
-            if pan.state == .ended { ended() }
-        case .cancelled, .failed:
-            ended()
-        default:
-            break
-        }
-    }
 }
 
 /// Direct taps set the absolute level. Vertical swipes are relative to the level at touch-down.
@@ -1846,25 +1801,69 @@ private struct SideSliderBackgroundModifier: ViewModifier {
 
 /// Reports the `UIWindow` hosting the view, on every window move.
 private struct HostWindowReader: UIViewRepresentable {
+    let sidePan: PlayerSidePan
     let onWindow: (UIWindow?) -> Void
 
     func makeUIView(context: Context) -> WindowObservingView {
         let view = WindowObservingView()
         view.isUserInteractionEnabled = false
+        view.sidePan = sidePan
         view.onWindow = onWindow
         return view
     }
 
     func updateUIView(_ uiView: WindowObservingView, context: Context) {
+        uiView.sidePan = sidePan
         uiView.onWindow = onWindow
     }
 
-    final class WindowObservingView: UIView {
+    final class WindowObservingView: UIView, UIGestureRecognizerDelegate {
+        var sidePan: PlayerSidePan?
+        private weak var observedWindow: UIWindow?
+        private var selected: (SideSliderType, CGFloat)?
+        private lazy var pan: UIPanGestureRecognizer = {
+            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            recognizer.maximumNumberOfTouches = 1
+            recognizer.delegate = self
+            return recognizer
+        }()
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let window, window === touch.window, window.rootViewController?.presentedViewController == nil,
+                  bounds.contains(touch.location(in: self)) else { return false }
+            selected = sidePan?.region(touch.location(in: window))
+            return selected != nil
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            let velocity = pan.velocity(in: observedWindow)
+            return selected != nil && abs(velocity.y) > abs(velocity.x)
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed, .ended:
+                if let (type, span) = selected {
+                    sidePan?.changed(type, recognizer.translation(in: observedWindow).y / max(1, span))
+                }
+                if recognizer.state == .ended { sidePan?.ended() }
+            case .cancelled:
+                sidePan?.ended()
+            default:
+                break
+            }
+        }
+
         var onWindow: ((UIWindow?) -> Void)?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             let window = self.window
+            if observedWindow !== window {
+                observedWindow?.removeGestureRecognizer(pan)
+                observedWindow = window
+                window?.addGestureRecognizer(pan)
+            }
             DispatchQueue.main.async { [weak self] in
                 self?.onWindow?(window)
             }

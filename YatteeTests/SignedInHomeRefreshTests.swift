@@ -57,7 +57,7 @@ struct SignedInHomeRefreshTests {
         let feed = YouTubeHomeFeed()
         feed.web.loadHTMLString("""
             <meta name="viewport" content="width=device-width">
-            <main></main><div style="height:20000px"></div><script>
+            <main style="position:absolute;top:0"></main><div style="height:20000px"></div><script>
             window.ytcfg = { get: () => true };
             const id = i => String(i).padStart(11, '0');
             const oldGrid = Array.from({length:28}, (_, i) => ({videoRenderer:{
@@ -66,18 +66,28 @@ struct SignedInHomeRefreshTests {
             window.ytInitialData = {contents:{twoColumnBrowseResultsRenderer:{tabs:[
                 {tabRenderer:{selected:true,content:{richGridRenderer:{contents:oldGrid}}}}
             ]}}};
-            let next = 28;
-            window.addEventListener('scroll', () => {
+            function mount(start, end) {
                 const main = document.querySelector('main');
                 main.replaceChildren();
-                const end = Math.min(next + 20, 132);
-                for (let i = next-1; i < end; i++) {
+                for (let i = start; i < Math.min(end, 132); i++) {
                     const a = document.createElement('a');
                     a.href = '/watch?v=' + id(i);
                     a.textContent = 'Video '+i;
                     main.appendChild(a);
                 }
-                next = end;
+            }
+            let screen = 0;
+            window.addEventListener('scroll', () => {
+                const step = Math.max(600, window.innerHeight);
+                const current = Math.round(window.scrollY / step);
+                if (current <= screen) return;
+                screen = current;
+                const start = 28 + (screen-1)*20;
+                if (start >= 132) return;
+                // A virtual grid can recycle the first rows of a continuation before
+                // the next native poll, e.g. as thumbnail heights settle on iPad.
+                mount(start-1, start+10);
+                setTimeout(() => mount(start+9, start+20), 40);
             });
             </script>
             """, baseURL: URL(string: "https://www.youtube.com/"))

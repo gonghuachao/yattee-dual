@@ -351,10 +351,19 @@ struct PlayerSideSwipeTests {
         client.setVolume(Double(state.volume) * 100, muted: false)
         let screen = scene.screen
         let initialBrightness = screen.brightness
+        screen.brightness = 0.25
+        let lowReading = screen.brightness
         screen.brightness = 0.75
+        let reportsBacklight = screen.brightness - lowReading > 0.25
+        var requestedBrightness = screen.brightness
+        var targetedHostScreen = false
         let view = PlayerControlsView(playerState: state, onPlayPause: {}, onSeek: { _ in },
             onSeekForward: { _ in }, onSeekBackward: { _ in }, isFullscreen: true,
-            onVolumeChanged: { client.setVolume(Double($0) * 100, muted: false) }, activeLayout: LayoutPreset.defaultPreset().layout)
+            onVolumeChanged: { client.setVolume(Double($0) * 100, muted: false) }, setScreenBrightness: { value, target in
+                targetedHostScreen = target === screen
+                requestedBrightness = value
+                PlayerBrightness.set(value, for: target)
+            }, activeLayout: LayoutPreset.defaultPreset().layout)
         window.rootViewController = UIHostingController(rootView: view.appEnvironment(app))
         window.windowLevel = .alert
         window.makeKeyAndVisible()
@@ -372,19 +381,25 @@ struct PlayerSideSwipeTests {
             let rect = try #require(app.navigationCoordinator.playerSideSliderFrames[leading])
             try #require(!rect.isEmpty)
             let side = leading ? "volume" : "brightness"
-            let request = ["x": rect.midX, "fromY": rect.midY - rect.height * 0.17, "toY": rect.midY + rect.height * 0.17]
             func level() async -> Double {
                 if leading { return (await client.getDoubleAsync("volume") ?? 100) / 100 }
-                return screen.brightness
+                return reportsBacklight ? screen.brightness : requestedBrightness
             }
             let start = await level()
+            let upwards = start < 0.5
+            let offset = rect.height * (upwards ? -0.17 : 0.17)
+            let request = ["x": rect.midX, "fromY": rect.midY - offset, "toY": rect.midY + offset]
+            func moved(_ level: Double) -> Bool { upwards ? level >= start + 0.12 : level <= start - 0.12 }
             try JSONEncoder().encode(request).write(to: docs.appendingPathComponent("swipe-" + side), options: .atomic)
             let end = ContinuousClock.now.advanced(by: .seconds(60))
-            while await level() > start - 0.12 && ContinuousClock.now < end {
+            while !(await moved(level())) && ContinuousClock.now < end {
                 try await Task.sleep(for: .milliseconds(80))
             }
             let adjusted = await level()
-            try #require(adjusted <= start - 0.12)
+            try #require(moved(adjusted), "Side \(side), start \(start), result \(adjusted), backlight readback \(reportsBacklight)")
+            if !leading { try #require(targetedHostScreen) }
+            let report = "side=\(side) start=\(start) adjusted=\(adjusted) supportsBacklightReadback=\(reportsBacklight)"
+            try Data(report.utf8).write(to: docs.appendingPathComponent(side + "-result"), options: .atomic)
         }
         try Data("verified".utf8).write(to: docs.appendingPathComponent("side-swipes-verified"), options: .atomic)
     }
