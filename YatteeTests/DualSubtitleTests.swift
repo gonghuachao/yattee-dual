@@ -217,6 +217,9 @@ struct ViewportSubtitleTests {
         defer { client.destroy() }
         client.setProperty("vo", "null")
         client.setProperty("hwdec", "no")
+        // Fill the iPad Air viewport from a wider movie using the player's source crop.
+        let fill = MPVBackend.croppedSize(width: 1920, height: 820, visible: CGSize(width: 1180.0 / 1920.0, height: 1))
+        client.setProperty("video-crop", "\(fill.width)x\(fill.height)")
         try client.loadFile(movie)
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         var added = false
@@ -229,6 +232,7 @@ struct ViewportSubtitleTests {
             }
             if added, let text = await client.getStringAsync("sub-text"), text.contains("进度条"),
                let frame = client.subtitleFrame() {
+                try #require(frame.width == 1180 && frame.height == 820)
                 var englishPixels = 0, chinesePixels = 0, uncovered = 0
                 var firstX = frame.width, lastX = 0, lastY = 0
                 for y in (frame.height / 2)..<frame.height {
