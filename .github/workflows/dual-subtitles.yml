@@ -229,6 +229,18 @@ jobs:
           xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/OfflineMediaWithoutEnglishTests -only-testing:YatteeTests/ViewportSubtitleTests -resultBundlePath "$RUNNER_TEMP/home-download.xcresult" -quiet
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/home-download.xcresult" | jq -e '.passedTests >= 7 and .failedTests == 0'
 
+      - name: Swipe the player edges and read back volume and screen brightness
+        run: |
+          export IPAD_SIMULATOR=$(xcrun simctl list devices booted -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cameroncooke/axe/axe
+          touch YatteeTests/RunSideSwipes.txt
+          python3 -B scripts/ipad_playback_input.py sides &
+          input_pid=$!
+          trap 'kill "$input_pid" 2>/dev/null || true' EXIT
+          bash scripts/wait-for-ipad-input.sh sides "$input_pid"
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$IPAD_SIMULATOR" -parallel-testing-enabled NO -only-testing:YatteeTests/PlayerSideSwipeTests -resultBundlePath "$RUNNER_TEMP/side-swipes.xcresult" -quiet
+          wait "$input_pid"
+
       - name: Show failed iPad assertions
         if: failure()
         run: |

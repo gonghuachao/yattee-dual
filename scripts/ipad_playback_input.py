@@ -261,10 +261,19 @@ def press_home(driver):
         (docs / "returned-from-pip-home").touch()
 
 
+def swipe_player_sides(driver):
+    for side in ("volume", "brightness"):
+        drag = json.loads(driver.wait_for("swipe-" + side, 120).read_text())
+        x = str(drag["x"])
+        driver.send("drag", "--start-x", x, "--start-y", str(drag["fromY"]), "--end-x", x,
+                    "--end-y", str(drag["toY"]), "--duration", "0.5", "--steps", "16")
+    driver.wait_for("side-swipes-verified", 90)
+
+
 def run(mode):
     driver = SimulatorInput(mode)
     with driver.session():
-        {"queue": drag_queue, "taps": tap_videos, "online": tap_videos, "offline": tap_offline, "home": press_home}[mode](driver)
+        {"sides": swipe_player_sides, "queue": drag_queue, "taps": tap_videos, "online": tap_videos, "offline": tap_offline, "home": press_home}[mode](driver)
 
 
 if __name__ == "__main__":

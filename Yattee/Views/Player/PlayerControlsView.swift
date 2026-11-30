@@ -138,6 +138,7 @@ struct PlayerControlsView: View {
     @State private var hideTimer: Timer?
     @State private var showControls: Bool?
     /// Tracks brightness value for side slider (needed because UIScreen.brightness isn't observable)
+    @State private var sideDragStart: Double?
     @State private var currentBrightness: Double = PlayerBrightness.value(for: nil)
     /// Track safe area to force re-render when it changes
     @State private var currentSafeArea: UIEdgeInsets = .zero
@@ -226,6 +227,33 @@ struct PlayerControlsView: View {
                 gestureFeedbackLayer(geometry: geometry)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .simultaneousGesture(PlayerSidePan(
+                region: { point in
+                    guard !playerState.isControlsLocked, !playerState.isFailed, playerState.playbackState != .ended,
+                          let frames = appEnvironment?.navigationCoordinator.playerSideSliderFrames else { return nil }
+                    for leading in [true, false] {
+                        guard let rect = frames[leading], rect.contains(point) else { continue }
+                        let type = leading ? activeLayout.centerSettings.leftSlider : activeLayout.centerSettings.rightSlider
+                        if type != .disabled { return (type, rect.height) }
+                    }
+                    return nil
+                },
+                changed: { type, delta in
+                    let binding = sliderValue(type)
+                    if sideDragStart == nil {
+                        sideDragStart = binding.wrappedValue
+                        appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = true
+                        cancelHideTimer()
+                        showControls = true
+                    }
+                    binding.wrappedValue = min(1, max(0, (sideDragStart ?? binding.wrappedValue) - delta))
+                },
+                ended: {
+                    sideDragStart = nil
+                    appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = false
+                    resetHideTimer()
+                }
+            ))
         }
         .animation(.easeInOut(duration: 0.2), value: shouldShowControls)
         .onChange(of: playerState.playbackState) { oldState, newState in
@@ -697,7 +725,9 @@ struct PlayerControlsView: View {
                                 type: centerSettings.leftSlider,
                                 isLeading: true,
                                 buttonBackground: buttonBackground,
-                                theme: theme
+                                theme: theme,
+                                wingWidth: min(180, geometry.size.width * 0.16),
+                                wingHeight: sliderAreaHeight
                             )
                             .padding(.leading, leftPadding)
                         }
@@ -710,7 +740,9 @@ struct PlayerControlsView: View {
                                 type: centerSettings.rightSlider,
                                 isLeading: false,
                                 buttonBackground: buttonBackground,
-                                theme: theme
+                                theme: theme,
+                                wingWidth: min(180, geometry.size.width * 0.16),
+                                wingHeight: sliderAreaHeight
                             )
                             .padding(.trailing, rightPadding)
                         }
@@ -1533,7 +1565,8 @@ struct PlayerControlsView: View {
         type: SideSliderType,
         isLeading: Bool,
         buttonBackground: ButtonBackgroundStyle,
-        theme: ControlsTheme
+        theme: ControlsTheme,
+        wingWidth: CGFloat, wingHeight: CGFloat
     ) -> some View {
         if type != .disabled {
             VStack(spacing: 4) {
@@ -1563,8 +1596,11 @@ struct PlayerControlsView: View {
             // pan never begins from a slider drag
             .background {
                 GeometryReader { proxy in
-                    let isActive = shouldShowControls && !playerState.isControlsLocked
-                    let frame = isActive ? proxy.frame(in: .global).insetBy(dx: -12, dy: -12) : .zero
+                    let bar = proxy.frame(in: .global)
+                    let frame = playerState.isControlsLocked || playerState.isFailed || playerState.playbackState == .ended ? CGRect.zero : CGRect(
+                        x: isLeading ? bar.minX - 12 : bar.maxX + 12 - wingWidth,
+                        y: bar.midY - wingHeight / 2, width: wingWidth, height: wingHeight
+                    )
                     Color.clear
                         .onChange(of: frame, initial: true) { _, frame in
                             appEnvironment?.navigationCoordinator.playerSideSliderFrames[isLeading] = frame
@@ -1634,116 +1670,101 @@ struct PlayerControlsView: View {
     /// Creates the appropriate vertical slider control based on type.
     @ViewBuilder
     private func verticalSliderControl(type: SideSliderType) -> some View {
+        VerticalSlider(value: sliderValue(type), onTap: { resetHideTimer() })
+    }
+
+    private func sliderValue(_ type: SideSliderType) -> Binding<Double> {
         switch type {
         case .volume:
-            VerticalSlider(
-                value: Binding(
-                    get: { Double(playerState.volume) },
-                    set: { newValue in
-                        // Auto-unmute when dragging volume slider
-                        if playerState.isMuted {
-                            onMuteToggled?()
-                        }
-                        playerState.volume = Float(newValue)
-                        onVolumeChanged?(Float(newValue))
-                    }
-                ),
-                onEditingChanged: { editing in
-                    // Disable sheet dismiss gesture while adjusting slider
-                    appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = editing
-                    if editing {
-                        cancelHideTimer()
-                    } else {
-                        resetHideTimer()
-                    }
-                }
-            )
+            Binding(get: { Double(playerState.volume) }, set: { value in
+                if playerState.isMuted { onMuteToggled?() }
+                playerState.volume = Float(value)
+                onVolumeChanged?(Float(value))
+            })
         case .brightness:
-            VerticalSlider(
-                value: Binding(
-                    get: { currentBrightness },
-                    set: { newValue in
-                        PlayerBrightness.set(newValue, for: hostScreen)
-                        currentBrightness = newValue
-                    }
-                ),
-                onEditingChanged: { editing in
-                    // Disable sheet dismiss gesture while adjusting slider
-                    appEnvironment?.navigationCoordinator.isAdjustingPlayerSliders = editing
-                    if editing {
-                        cancelHideTimer()
-                    } else {
-                        resetHideTimer()
-                    }
-                }
-            )
+            Binding(get: { currentBrightness }, set: { value in
+                PlayerBrightness.set(value, for: hostScreen)
+                currentBrightness = value
+            })
         case .disabled:
-            EmptyView()
+            .constant(0)
         }
     }
 }
 
-// MARK: - Vertical Slider Component
+/// Recognize a vertical stroke from either configured wing, even when the controls are hidden.
+private struct PlayerSidePan: UIGestureRecognizerRepresentable {
+    var region: (CGPoint) -> (SideSliderType, CGFloat)?
+    var changed: (SideSliderType, Double) -> Void
+    var ended: () -> Void
 
-/// A vertical slider control for volume/brightness adjustment.
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var region: (CGPoint) -> (SideSliderType, CGFloat)?
+        var selected: (SideSliderType, CGFloat)?
+        init(region: @escaping (CGPoint) -> (SideSliderType, CGFloat)?) { self.region = region }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            selected = region(touch.location(in: touch.window))
+            return selected != nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, selected != nil else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.y) > abs(velocity.x)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(region: region) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.minimumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.region = region
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed, .ended:
+            if let (type, height) = context.coordinator.selected {
+                changed(type, pan.translation(in: pan.view).y / max(1, height))
+            }
+            if pan.state == .ended { ended() }
+        case .cancelled, .failed:
+            ended()
+        default:
+            break
+        }
+    }
+}
+
+/// Direct taps set the absolute level. Vertical swipes are relative to the level at touch-down.
 private struct VerticalSlider: View {
     @Binding var value: Double
-    var range: ClosedRange<Double> = 0...1
-    var onEditingChanged: ((Bool) -> Void)?
-
-    @State private var isDragging = false
-    /// Local value tracked during drag for immediate visual feedback
-    @State private var dragValue: Double?
-
-    /// The display value - uses local drag value during drag, otherwise the binding
-    private var displayValue: Double {
-        dragValue ?? value
-    }
+    var onTap: () -> Void = {}
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
-                // Track background
-                Capsule()
-                    .fill(.white.opacity(0.3))
-
-                // Fill
-                Capsule()
-                    .fill(.white)
-                    .frame(height: geometry.size.height * normalizedValue)
+                Capsule().fill(.white.opacity(0.3))
+                Capsule().fill(.white).frame(height: geometry.size.height * value)
             }
             .frame(width: 4)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        if !isDragging {
-                            isDragging = true
-                            dragValue = value
-                            onEditingChanged?(true)
-                        }
-                        // Invert Y since 0 is at top
-                        let newValue = 1.0 - (gesture.location.y / geometry.size.height)
-                        let clampedValue = min(max(newValue, range.lowerBound), range.upperBound)
-                        dragValue = clampedValue
-                        value = clampedValue
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        dragValue = nil
-                        onEditingChanged?(false)
-                    }
-            )
+            .onTapGesture(coordinateSpace: .local) { point in
+                value = min(1, max(0, 1 - point.y / max(1, geometry.size.height)))
+                onTap()
+            }
         }
         .frame(width: 32)
         .frame(minHeight: 40, maxHeight: 180)
-    }
-
-    private var normalizedValue: CGFloat {
-        let rangeSize = range.upperBound - range.lowerBound
-        guard rangeSize > 0 else { return 0 }
-        return (displayValue - range.lowerBound) / rangeSize
     }
 }
 
@@ -1803,11 +1824,11 @@ private struct SideSliderBackgroundModifier: ViewModifier {
 }
 
 #Preview("Slider") {
-    @Previewable @State var value: Double = 50
+    @Previewable @State var value: Double = 0.5
     
     ZStack {
         Color.black
-        VerticalSlider(value: $value, range: 0...100)
+        VerticalSlider(value: $value)
             .border(Color.red, width: 3)
     }
 }

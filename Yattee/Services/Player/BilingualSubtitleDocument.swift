@@ -86,13 +86,13 @@ enum BilingualSubtitleDocument {
         return CTFontCreateCopyWithAttributes(font, size * size / max(1, height), nil, nil)
     }
 
-    private static func lines(_ text: String, font: CTFont) -> [(String, Int)] {
+    private static func lines(_ text: String, font: CTFont, canvasWidth: Int) -> [(String, Int)] {
         let attr = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
         let setter = CTTypesetterCreateWithAttributedString(attr)
         var result: [(String, Int)] = []
         var start = 0
         while start < attr.length {
-            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, 1136))
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, Double(canvasWidth) * 0.8875))
             let range = CFRange(location: start, length: count)
             let width = CTLineGetTypographicBounds(CTTypesetterCreateLine(setter, range), nil, nil, nil)
             let line = (text as NSString).substring(with: NSRange(location: start, length: count))
@@ -109,19 +109,22 @@ enum BilingualSubtitleDocument {
         try render(primary: cues(primary), secondary: cues(secondary), background: background)
     }
 
-    // Text metrics and ASS vector drawings must use the same authored aspect ratio.
-    // Otherwise libass scales glyph widths against the cropped frame but draws the
-    // fitted backing at script width, clipping long centered rows on iPad.
-    private static let layoutResolution = "LayoutResX: 1280\nLayoutResY: 720"
+    // Square script pixels keep the glyph outlines and backing in the same coordinate space.
+    static let defaultWidth = 1280
+    static func canvasWidth(videoWidth: Int, videoHeight: Int) -> Int {
+        guard videoWidth > 0, videoHeight > 0 else { return defaultWidth }
+        return max(1, Int((720 * Double(videoWidth) / Double(videoHeight)).rounded()))
+    }
 
-    private static func header(_ background: BilingualSubtitleBackground) -> String {
+    private static func header(_ background: BilingualSubtitleBackground, canvasWidth: Int) -> String {
         """
         [Script Info]
         ; Yattee bilingual background: \(background.rawValue)\(background == .perLine ? "\n; Centered row backdrop v2" : "")
         ScriptType: v4.00+
-        PlayResX: 1280
+        PlayResX: \(canvasWidth)
         PlayResY: 720
-        \(layoutResolution)
+        LayoutResX: \(canvasWidth)
+        LayoutResY: 720
         WrapStyle: 2
         ScaledBorderAndShadow: yes
         [V4+ Styles]
@@ -161,7 +164,7 @@ enum BilingualSubtitleDocument {
         return "Dialogue: 0,\(columns){\\an7\\pos(\(x),\(y))\\p1\\c&H080808&\\alpha&H40&}\(path)\n"
     }
 
-    private static func events(_ rows: [Row], columns: String, background: BilingualSubtitleBackground) -> String {
+    private static func events(_ rows: [Row], columns: String, background: BilingualSubtitleBackground, canvasWidth: Int) -> String {
         guard let maxWidth = rows.map(\.width).max() else { return "" }
         let height = rows.count * 44 + 22
         // Keep the lowest row above the landscape transport bar, including when paused.
@@ -169,9 +172,9 @@ enum BilingualSubtitleDocument {
         func panel(width w: Int, height h: Int, y: Int, radius r: Int) -> String {
             let k = r / 2
             let path = "m \(r) 0 l \(w-r) 0 b \(w-k) 0 \(w) \(k) \(w) \(r) l \(w) \(h-r) b \(w) \(h-k) \(w-k) \(h) \(w-r) \(h) l \(r) \(h) b \(k) \(h) 0 \(h-k) 0 \(h-r) l 0 \(r) b 0 \(k) \(k) 0 \(r) 0"
-            return "Dialogue: 0,\(columns){\\an7\\pos(\(640 - w / 2),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
+            return "Dialogue: 0,\(columns){\\an7\\pos(\(canvasWidth / 2 - w / 2),\(y))\\p1\\c&H101010&\\alpha&H40&}\(path)\n"
         }
-        let groupX = 640 - (maxWidth + 2 * linePadding) / 2
+        let groupX = canvasWidth / 2 - (maxWidth + 2 * linePadding) / 2
         var output: String
         switch background {
         case .sharedPanel: output = panel(width: maxWidth + 48, height: height, y: top, radius: 15)
@@ -182,16 +185,16 @@ enum BilingualSubtitleDocument {
             let textY = top + index * 44 + (row.english ? 14 : 10)
             let font = row.english ? "\\fnHelvetica Neue\\c&H00FFFF&" : "\\fn\(chineseFamily)\\fs39\\c&HFFFFFF&"
             let outline = background == .outline ? "\\bord1.6\\3c&H101010&" : ""
-            let position = "\\an8\\pos(640,\(textY))"
+            let position = "\\an8\\pos(\(canvasWidth / 2),\(textY))"
             output += "Dialogue: 1,\(columns){\(position)\(font)\(outline)}\(row.text)\n"
         }
         return output
     }
 
     static func render(primary a: [Cue], secondary b: [Cue], pairedOnly: Bool = false,
-                       background: BilingualSubtitleBackground = .perLine) throws -> String {
+                       background: BilingualSubtitleBackground = .perLine, canvasWidth: Int = defaultWidth) throws -> String {
         guard !a.isEmpty, !b.isEmpty else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
-        var output = header(background)
+        var output = header(background, canvasWidth: canvasWidth)
         let boundaries = Set((a + b).flatMap { [$0.start, $0.end] }).sorted()
         let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
         let chineseFont = measurementFont(makeChineseFont())
@@ -200,26 +203,31 @@ enum BilingualSubtitleDocument {
         for (start, end) in zip(boundaries, boundaries.dropFirst()) {
             while i + 1 < a.count && a[i + 1].start <= start { i += 1 }
             while j + 1 < b.count && b[j + 1].start <= start { j += 1 }
-            let upper = a[i].start <= start && start < a[i].end ? lines(a[i].text, font: latin) : []
-            let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chineseFont) : []
+            let upper = a[i].start <= start && start < a[i].end ? lines(a[i].text, font: latin, canvasWidth: canvasWidth) : []
+            let lower = b[j].start <= start && start < b[j].end ? lines(b[j].text, font: chineseFont, canvasWidth: canvasWidth) : []
             if pairedOnly && (upper.isEmpty || lower.isEmpty) { continue }
             let rows = upper.map { Row(text: $0.0, width: $0.1, english: true) } +
                 lower.map { Row(text: $0.0, width: $0.1, english: false) }
-            output += events(rows, columns: "\(time(start)),\(time(end)),Base,,0,0,0,,", background: background)
+            output += events(rows, columns: "\(time(start)),\(time(end)),Base,,0,0,0,,", background: background, canvasWidth: canvasWidth)
         }
         guard !pairedOnly || output.contains("Dialogue: 1,") else { throw YouTubeTranslatedCaptions.Failure.invalidCaption }
         return output
     }
 
     /// Rebuild only our downloaded ASS events, including files saved before styles were selectable.
-    static func restyled(_ ass: String, background: BilingualSubtitleBackground) -> String? {
+    static func restyled(_ ass: String, background: BilingualSubtitleBackground, canvasWidth: Int = defaultWidth) -> String? {
         guard ass.hasPrefix("[Script Info]"), ass.contains("Style: Base,Helvetica Neue,33,") else { return nil }
         if ass.contains("; Yattee bilingual background: \(background.rawValue)\n"),
-           ass.contains(layoutResolution + "\n"),
+           ass.contains("\nLayoutResX: \(canvasWidth)\nLayoutResY: 720\n"),
            background != .perLine || ass.contains("; Centered row backdrop v2\n") { return nil }
         let latin = measurementFont(CTFontCreateWithName("Helvetica Neue" as CFString, 33, nil))
         let chineseFont = measurementFont(makeChineseFont())
-        var columns = "", rows: [Row] = [], output = header(background)
+        var columns = "", upper = "", lower = "", output = header(background, canvasWidth: canvasWidth)
+        func reflow() -> String {
+            let rows = lines(upper, font: latin, canvasWidth: canvasWidth).map { Row(text: $0.0, width: $0.1, english: true) } +
+                lines(lower, font: chineseFont, canvasWidth: canvasWidth).map { Row(text: $0.0, width: $0.1, english: false) }
+            return events(rows, columns: columns, background: background, canvasWidth: canvasWidth)
+        }
         for line in ass.split(separator: "\n") where line.hasPrefix("Dialogue: 1,") {
             guard let begin = line.firstIndex(of: "{"), let end = line.firstIndex(of: "}"), begin < end else { return nil }
             let styling = line[begin...end]
@@ -227,16 +235,15 @@ enum BilingualSubtitleDocument {
             guard english || styling.contains(#"\c&HFFFFFF&"#) else { return nil }
             let next = String(line.dropFirst("Dialogue: 1,".count).prefix { $0 != "{" })
             if next != columns {
-                output += events(rows, columns: columns, background: background)
+                output += reflow()
                 columns = next
-                rows.removeAll(keepingCapacity: true)
+                upper = ""
+                lower = ""
             }
             let text = String(line[line.index(after: end)...])
-            let attr = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): english ? latin : chineseFont])
-            let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attr), nil, nil, nil)
-            rows.append(Row(text: text, width: Int(ceil(width)), english: english))
+            if english { upper += text } else { lower += text }
         }
-        guard !rows.isEmpty else { return nil }
-        return output + events(rows, columns: columns, background: background)
+        guard !columns.isEmpty else { return nil }
+        return output + reflow()
     }
 }

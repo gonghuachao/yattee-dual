@@ -116,6 +116,8 @@ final class MPVBackend: PlayerBackend {
     private var viewportOwner: UUID?
     private var visibleFraction = CGSize(width: 1, height: 1)
     private var appliedCrop: String?
+    private(set) var subtitleCanvasWidth = BilingualSubtitleDocument.defaultWidth
+    private var subtitleResize: Task<Void, Never>?
 
     func setVisibleFraction(_ fraction: CGSize, owner: UUID) {
         viewportOwner = owner
@@ -140,6 +142,17 @@ final class MPVBackend: PlayerBackend {
         guard let mpvClient, videoWidth > 0, videoHeight > 0 else { return }
         let size = Self.croppedSize(width: videoWidth, height: videoHeight, visible: visibleFraction)
         let crop = size == (videoWidth, videoHeight) ? "" : "\(size.width)x\(size.height)"
+        let width = BilingualSubtitleDocument.canvasWidth(videoWidth: size.width, videoHeight: size.height)
+        if width != subtitleCanvasWidth {
+            subtitleCanvasWidth = width
+            subtitleResize?.cancel()
+            // Pinch-to-fill publishes intermediate sizes. Reflow only after the gesture settles.
+            subtitleResize = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled, let self else { return }
+                delegate?.backendDidResizeSubtitleCanvas(self)
+            }
+        }
         guard appliedCrop != crop else { return }
         appliedCrop = crop
         mpvClient.setProperty("video-crop", crop)

@@ -113,6 +113,7 @@ protocol PlayerBackendDelegate: AnyObject {
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?)
     func backend(_ backend: any PlayerBackend, didFailToLoadCaption url: URL)
     func backend(_ backend: any PlayerBackend, didUpdateTracks tracks: [MPVTrack])
+    func backendDidResizeSubtitleCanvas(_ backend: any PlayerBackend)
     func backendDidBecomeReady(_ backend: any PlayerBackend)
     func backendDidFinishPlaying(_ backend: any PlayerBackend)
     /// Hardware decoding stopped mid-playback for a file that was hardware decoded.

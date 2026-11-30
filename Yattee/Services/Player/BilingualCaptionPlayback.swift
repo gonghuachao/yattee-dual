@@ -20,6 +20,7 @@ final class BilingualCaptionPlayback {
     private let cache: GoogleCaptionCache
     init(cache: GoogleCaptionCache = .shared) { self.cache = cache }
 
+    @ObservationIgnored private var canvasWidth = BilingualSubtitleDocument.defaultWidth
     @ObservationIgnored private var background = BilingualSubtitleBackground.perLine
     @ObservationIgnored private var restyling: Task<Void, Never>?
     @ObservationIgnored private var selection: Selection?
@@ -65,11 +66,12 @@ final class BilingualCaptionPlayback {
         message = selection?.secondary.isGoogleTranslation == true ? String(localized: "captions.google.unavailable") : String(localized: "captions.youtube.unavailable")
     }
 
-    func update(_ next: Selection?, position: TimeInterval = 0, cacheAllowed: Bool = true, background: BilingualSubtitleBackground = .perLine, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
-        let previousBackground = self.background
+    func update(_ next: Selection?, position: TimeInterval = 0, cacheAllowed: Bool = true, background: BilingualSubtitleBackground = .perLine, canvasWidth: Int = BilingualSubtitleDocument.defaultWidth, onFailure: @escaping @MainActor (String) -> Void, onChange: @escaping @MainActor @Sendable () -> Void) {
+        let layoutChanged = self.background != background || self.canvasWidth != canvasWidth
+        self.canvasWidth = canvasWidth
         self.background = background
         guard selection != next || self.cacheAllowed != cacheAllowed else {
-            if previousBackground != background, let next, let file = prepared?.url, file.pathExtension == "ass" {
+            if layoutChanged, let next, let file = prepared?.url, file.pathExtension == "ass" {
                 restyling?.cancel()
                 restyling = Task {
                     guard let content = try? String(contentsOf: file, encoding: .utf8) else { return }
@@ -161,13 +163,16 @@ final class BilingualCaptionPlayback {
                          renderedAs: BilingualSubtitleBackground?, replacing: URL? = nil, onChange: @MainActor () -> Void) async throws {
         var document = content
         var renderedAs = renderedAs
-        while ext == "ass", renderedAs != background {
+        var renderedWidth = BilingualSubtitleDocument.defaultWidth
+        while ext == "ass", renderedAs != background || renderedWidth != canvasWidth {
             try Task.checkCancellation()
             let target = background
+            let width = canvasWidth
             document = await Task.detached {
-                BilingualSubtitleDocument.restyled(content, background: target) ?? content
+                BilingualSubtitleDocument.restyled(content, background: target, canvasWidth: width) ?? content
             }.value
             renderedAs = target
+            renderedWidth = width
         }
         try Task.checkCancellation()
         guard selection == pair, replacing == nil || prepared?.url == replacing else { throw CancellationError() }

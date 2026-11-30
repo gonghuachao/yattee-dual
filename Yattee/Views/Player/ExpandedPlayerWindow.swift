@@ -476,6 +476,11 @@ private final class DragToDismissGestureHandler: NSObject, UIGestureRecognizerDe
         // Only filter for pan gestures (our dismiss gesture)
         guard gestureRecognizer is UIPanGestureRecognizer else { return true }
 
+        // Decide from touch-down so drifting from an edge cannot start a sheet dismissal.
+        if (getPlayerSideSliderFrames?() ?? []).contains(where: { $0.contains(touch.location(in: window)) }) {
+            return false
+        }
+
         // Check if touch is within progress bar frame (coordinate-based detection)
         // This is needed because SwiftUI overlays are transparent to UIKit hit-testing
         if let progressBarFrame = getProgressBarFrame?(), progressBarFrame != .zero {

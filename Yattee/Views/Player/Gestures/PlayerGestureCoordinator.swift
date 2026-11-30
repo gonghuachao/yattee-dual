@@ -201,7 +201,9 @@ final class PlayerGestureCoordinator: NSObject, UIGestureRecognizerDelegate {
                 let location = gestureRecognizer.location(in: gestureRecognizer.view)
                 if location.x >= bounds.width - inset { return false }
             }
-            return isActive && seekSettings.isEnabled && isSeekable
+            guard let pan = panRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y) && isActive && seekSettings.isEnabled && isSeekable
         }
 
         return true

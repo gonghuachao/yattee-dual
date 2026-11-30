@@ -7,6 +7,9 @@
 
 import Foundation
 import Testing
+#if os(iOS)
+import SwiftUI
+#endif
 @testable import Yattee
 
 @Suite("Dual subtitles")
@@ -207,7 +210,8 @@ struct ViewportSubtitleTests {
     @MainActor @Test func filledIPadKeepsGlyphsInsideTheRowBackdrop() async throws {
         let ass = try BilingualSubtitleDocument.render(
             primary: [.init(start: 0, end: 900, text: "When you return to the beginning of this long sentence, every word should still be visible.")],
-            secondary: [.init(start: 0, end: 900, text: "暂停播放时，两行字幕应当居中显示在进度条上方。")])
+            secondary: [.init(start: 0, end: 900, text: "暂停播放时，两行字幕应当居中显示在进度条上方。")],
+            canvasWidth: BilingualSubtitleDocument.canvasWidth(videoWidth: 1180, videoHeight: 820))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("ass")
         defer { try? FileManager.default.removeItem(at: file) }
         try ass.write(to: file, atomically: true, encoding: .utf8)
@@ -266,6 +270,57 @@ struct ViewportSubtitleTests {
         Issue.record("Timed out waiting for both rendered subtitle colors")
     }
 
+    @MainActor @Test func cropPreservesEnglishAndChineseGlyphProportions() async throws {
+        let movie = try #require(Bundle(for: SubtitleFixtureBundle.self).url(forResource: "CaptionViewport", withExtension: "mp4"))
+        var reference: [CGSize]?
+        for width in [1458, 1180, 820] {
+            let canvas = BilingualSubtitleDocument.canvasWidth(videoWidth: width, videoHeight: 820)
+            let document = try BilingualSubtitleDocument.render(primary: [.init(start: 0, end: 900, text: "O")],
+                secondary: [.init(start: 0, end: 900, text: "口")], canvasWidth: canvas)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("ass")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try document.write(to: file, atomically: true, encoding: .utf8)
+            let client = MPVClient()
+            try client.initialize()
+            defer { client.destroy() }
+            client.setProperty("vo", "null")
+            client.setProperty("hwdec", "no")
+            client.setProperty("video-crop", "\(width)x820")
+            try client.loadFile(movie)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+            var added = false, sizes: [CGSize] = []
+            while sizes.isEmpty && ContinuousClock.now < deadline {
+                if !added, let list = await client.getStringAsync("track-list"),
+                   MPVClient.parseTrackList(json: list).contains(where: { $0.type == .video }) {
+                    client.addSubtitleAsync(file)
+                    client.play()
+                    added = true
+                }
+                if added, let text = await client.getStringAsync("sub-text"), text.contains("口"), let frame = client.subtitleFrame() {
+                    try #require(frame.width == width && frame.height == 820)
+                    var boxes = [CGRect.null, CGRect.null]
+                    for y in 410..<820 {
+                        for x in (width/2 - 80)..<(width/2 + 80) {
+                            let i = y * frame.stride + x * 4
+                            let b = frame.bgr0[i], g = frame.bgr0[i+1], r = frame.bgr0[i+2]
+                            guard r > 185, g > 185, b < 90 || b > 185 else { continue }
+                            let n = b < 90 ? 0 : 1
+                            boxes[n] = boxes[n].union(CGRect(x: x, y: y, width: 1, height: 1))
+                        }
+                    }
+                    if boxes.allSatisfy({ !$0.isNull }) { sizes = boxes.map(\.size) }
+                }
+                if sizes.isEmpty { try await Task.sleep(for: .milliseconds(60)) }
+            }
+            try #require(sizes.count == 2)
+            if let reference {
+                for (before, after) in zip(reference, sizes) {
+                    #expect(abs(before.width - after.width) <= 2 && abs(before.height - after.height) <= 2)
+                }
+            } else { reference = sizes }
+        }
+    }
+
     @Test func existingDownloadsUpgradeTheirLayoutInEveryBackgroundMode() throws {
         for style in BilingualSubtitleBackground.allCases {
             let current = try BilingualSubtitleDocument.render(primary: [.init(start: 0, end: 900, text: "Legacy")],
@@ -279,3 +334,52 @@ struct ViewportSubtitleTests {
 }
 
 private final class SubtitleFixtureBundle: NSObject {}
+
+#if os(iOS)
+@Suite("Player edge swipes", .enabled(if: Bundle(for: SubtitleFixtureBundle.self).url(forResource: "RunSideSwipes", withExtension: "txt") != nil))
+struct PlayerSideSwipeTests {
+    @MainActor @Test func realSwipesAdjustVolumeAndBrightness() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let app = AppEnvironment.shared
+        let state = PlayerState()
+        state.volume = 0.75
+        let backend = MPVBackend()
+        backend.volume = state.volume
+        let screen = scene.screen
+        let initialBrightness = screen.brightness
+        screen.brightness = 0.75
+        let view = PlayerControlsView(playerState: state, onPlayPause: {}, onSeek: { _ in },
+            onSeekForward: { _ in }, onSeekBackward: { _ in }, isFullscreen: true,
+            onVolumeChanged: { backend.volume = $0 }, activeLayout: LayoutPreset.defaultPreset().layout)
+        window.rootViewController = UIHostingController(rootView: view.appEnvironment(app))
+        window.windowLevel = .alert
+        window.makeKeyAndVisible()
+        defer {
+            screen.brightness = initialBrightness
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        let docs = URL.documentsDirectory
+        for leading in [true, false] {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+            while app.navigationCoordinator.playerSideSliderFrames[leading]?.isEmpty != false && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            let rect = try #require(app.navigationCoordinator.playerSideSliderFrames[leading])
+            try #require(!rect.isEmpty)
+            let side = leading ? "volume" : "brightness"
+            let request = ["x": rect.midX, "fromY": rect.midY - rect.height * 0.17, "toY": rect.midY + rect.height * 0.17]
+            let start = leading ? Double(backend.volume) : screen.brightness
+            try JSONEncoder().encode(request).write(to: docs.appendingPathComponent("swipe-" + side), options: .atomic)
+            let end = ContinuousClock.now.advanced(by: .seconds(60))
+            while (leading ? Double(backend.volume) : screen.brightness) > start - 0.12 && ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            try #require((leading ? Double(backend.volume) : screen.brightness) <= start - 0.12)
+        }
+        try Data("verified".utf8).write(to: docs.appendingPathComponent("side-swipes-verified"), options: .atomic)
+    }
+}
+#endif

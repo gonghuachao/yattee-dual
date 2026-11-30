@@ -1689,7 +1689,7 @@ final class PlayerService {
             request = .init(videoID: video.id.videoID, primary: currentCaption, secondary: secondaryCaption, source: source, hasGoogleFallback: hasFallback)
         } else { request = nil }
         bilingualPlayback.update(request, position: position ?? state.currentTime, cacheAllowed: settingsManager?.incognitoModeEnabled == false,
-                                 background: settingsManager?.dualSubtitlePreferences.background ?? .perLine, onFailure: { [weak self] message in
+                                 background: settingsManager?.dualSubtitlePreferences.background ?? .perLine, canvasWidth: mpv.subtitleCanvasWidth, onFailure: { [weak self] message in
             guard let self else { return }
             if automaticallySelectedSecondary, secondaryCaption?.url.host == "secondary",
                let fallback = secondaryCaptionOptions.first(where: { $0.isGoogleTranslation }) {
@@ -1796,13 +1796,14 @@ final class PlayerService {
 
         guard isManagedBilingualCaption(url) else { loadCaption(caption); return }
         let background = settingsManager?.dualSubtitlePreferences.background ?? .perLine
+        let canvasWidth = (currentBackend as? MPVBackend)?.subtitleCanvasWidth ?? BilingualSubtitleDocument.defaultWidth
         let generation = playbackGeneration
         localCaptionWork?.cancel()
         pendingLocalCaption = url
         localCaptionWork = Task {
             let replacement = await Task.detached {
                 guard let input = try? String(contentsOf: url, encoding: .utf8) else { return nil as String? }
-                return BilingualSubtitleDocument.restyled(input, background: background)
+                return BilingualSubtitleDocument.restyled(input, background: background, canvasWidth: canvasWidth)
             }.value
             guard !Task.isCancelled, playbackGeneration == generation else { return }
             if let replacement { try? replacement.write(to: url, atomically: true, encoding: .utf8) }
@@ -3369,6 +3370,11 @@ extension PlayerService: PlayerBackendDelegate {
         if !state.isBufferReady && !isLocalFile {
             state.bufferProgress = progress
         }
+    }
+
+    func backendDidResizeSubtitleCanvas(_ backend: any PlayerBackend) {
+        guard backend === currentBackend else { return }
+        applyBilingualBackground()
     }
 
     func backend(_ backend: any PlayerBackend, didUpdateVideoSize width: Int, height: Int) {
