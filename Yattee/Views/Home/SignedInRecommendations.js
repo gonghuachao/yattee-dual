@@ -3,6 +3,30 @@
     const loggedIn = window.ytcfg?.get?.("LOGGED_IN");
     if (loggedIn !== true) return loggedIn === false ? "signed-out" : undefined;
     const rows = new Map();
+    function add(id, value) {
+        const title = (value || "").trim().replace(/\s+/g, " ");
+        if (rows.size < 28 && /^[\w-]{11}$/.test(id || "") && !rows.has(id) && title && !/^[\d: ]+$/.test(title)) {
+            rows.set(id, {id, title: Array.from(title).slice(0, 140).join("")});
+        }
+    }
+    // The selected Home grid includes cards that WebKit has not laid out yet.
+    const contents = window.ytInitialData?.contents;
+    const tabs = (contents?.twoColumnBrowseResultsRenderer ?? contents?.singleColumnBrowseResultsRenderer)?.tabs;
+    const home = tabs?.find(tab => tab.tabRenderer?.selected)?.tabRenderer?.content;
+    function collect(items) {
+        for (const item of items || []) {
+            if (rows.size === 28) break;
+            const content = item.richItemRenderer?.content ?? item;
+            const video = content.videoRenderer ?? content.videoWithContextRenderer ?? content.gridVideoRenderer;
+            if (video) add(video.videoId, video.title?.simpleText ?? video.title?.runs?.map(run => run.text).join(""));
+            const lockup = content.lockupViewModel;
+            if (lockup?.contentType === "LOCKUP_CONTENT_TYPE_VIDEO") {
+                add(lockup.contentId, lockup.metadata?.lockupMetadataViewModel?.title?.content);
+            }
+            if (item.itemSectionRenderer) collect(item.itemSectionRenderer.contents);
+        }
+    }
+    collect(home?.richGridRenderer?.contents ?? home?.sectionListRenderer?.contents);
     for (const a of document.querySelectorAll("a[href]")) {
         if (!a.getClientRects().length || a.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytm-promoted-video-renderer")) continue;
         const url = new URL(a.href, location.href);
@@ -12,8 +36,7 @@
         const heading = card?.querySelector?.("h3, [role=heading], #video-title, .yt-lockup-metadata-view-model__title");
         const title = [heading?.textContent, a.getAttribute("title"), a.innerText, a.getAttribute("aria-label"), a.querySelector?.("img")?.alt]
             .map(value => (value || "").trim().replace(/\s+/g, " ")).find(value => value && !/^[\d: ]+$/.test(value));
-        if (!/^[\w-]{11}$/.test(id || "") || rows.has(id) || !title || /^[\d: ]+$/.test(title)) continue;
-        rows.set(id, {id, title: Array.from(title).slice(0, 140).join("")});
+        add(id, title);
         if (rows.size === 28) break;
     }
     if (rows.size) return JSON.stringify([...rows.values()]);

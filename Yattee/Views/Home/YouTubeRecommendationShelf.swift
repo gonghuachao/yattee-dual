@@ -54,6 +54,13 @@ final class YouTubeRecommendationStore {
         return true
     }
 
+    func refresh(with data: Data) -> Bool {
+        let incoming = YouTubeRecommendation.decode(data)
+        // A partially hydrated Home should never evict a fuller saved page.
+        guard incoming.count >= min(rows.count, 12) else { return false }
+        return replace(with: data)
+    }
+
     func clear() {
         revision += 1
         fromSafari = false
@@ -182,8 +189,8 @@ struct YouTubeRecommendationShelf: View {
                 let revision = navigation.youtubeRecommendations.revision
                 let data = await YouTubeHomeFeed().fetch(interactive: false)
                 guard !Task.isCancelled, !selecting, !editingList, revision == navigation.youtubeRecommendations.revision, !environment.settingsManager.incognitoModeEnabled else { return }
-                refreshFailed = manual && data == nil
-                if let data { _ = navigation.youtubeRecommendations.replace(with: data) }
+                let updated = data.map { navigation.youtubeRecommendations.refresh(with: $0) } ?? false
+                refreshFailed = manual && !updated
             }
             .sheet(isPresented: $editingList, onDismiss: { selecting = false; picked = [] }) {
                 RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video))

@@ -235,3 +235,19 @@ test("Safari fallback preserves the chosen order and only offers a playlist or h
     assert.equal(links.length, 1);
     assert.equal(links[0].href, target.href);
 });
+
+test("signed-in Home reads unmounted videos from the selected grid, in feed order", () => {
+    const location = new URL("https://m.youtube.com/");
+    const video = i => ({ videoRenderer: { videoId: String(i).padStart(11, "0"), title: {runs:[{text:"Video " + i}]} } });
+    const cards = Array.from({length: 26}, (_, i) => ({richItemRenderer: {content: video(i)}}));
+    cards.push({richItemRenderer: {content: {lockupViewModel: {contentId: "lockup00001", contentType: "LOCKUP_CONTENT_TYPE_VIDEO",
+        metadata: {lockupMetadataViewModel: {title: {content: "New card"}}}}}}});
+    cards.push({richItemRenderer: {content: {adSlotRenderer: video(50)}}});
+    const tab = (selected, contents) => ({tabRenderer: {selected, content: {richGridRenderer: {contents}}}});
+    const window = {ytcfg: {get: () => true}, ytInitialData: {contents: {twoColumnBrowseResultsRenderer: {
+        tabs: [tab(false, [{richItemRenderer: {content: video(99)}}]), tab(true, cards)]}}}};
+    const rows = JSON.parse(vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), {
+        location, URL, window, document: {querySelectorAll: () => []}
+    }));
+    assert.deepEqual(rows.map(r => r.title), [...Array.from({length: 26}, (_, i) => "Video " + i), "New card"]);
+});
