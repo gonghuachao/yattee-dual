@@ -321,7 +321,7 @@ struct PlayerControlsView: View {
                 gestureFeedbackLayer(geometry: geometry)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .simultaneousGesture(sidePan)
+            .gesture(sidePan)
         }
     }
 
