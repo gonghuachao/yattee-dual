@@ -14,6 +14,10 @@ on:
         description: Verify signed-in Home refresh and caption-optional downloads on iPad, and build an IPA
         type: boolean
         default: false
+      iphone_only:
+        description: Run just the hosted iPhone recommendation and landscape player tests
+        type: boolean
+        default: false
       safari_only:
         description: Run just the Safari extension and playlist UI check
         type: boolean
@@ -27,7 +31,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: inputs.safari_only != true
+    if: inputs.iphone_only != true && inputs.safari_only != true
     runs-on: xcode-27
     timeout-minutes: 60
     strategy:
@@ -252,7 +256,7 @@ jobs:
           done
 
   iphone-recommendations:
-    if: inputs.home_download_check == true
+    if: inputs.home_download_check == true || inputs.iphone_only == true
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -270,11 +274,14 @@ jobs:
               device=$(jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid' <<< "$phones")
           fi
           xcrun simctl bootstatus "$device" -b
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -only-testing:YatteeTests/IPhoneLandscapeFillTests -resultBundlePath "$RUNNER_TEMP/iphone-home.xcresult" -quiet
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -only-testing:YatteeTests/IPhoneLandscapeFillTests -resultBundlePath "$RUNNER_TEMP/iphone-home.xcresult" -quiet || {
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult"
+            exit 1
+          }
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '.passedTests >= 6 and .failedTests == 0'
 
   safari-import:
-    if: inputs.playback_only != true && inputs.home_download_check != true
+    if: inputs.iphone_only != true && inputs.playback_only != true && inputs.home_download_check != true
     runs-on: xcode-27
     timeout-minutes: 50
     steps:
@@ -336,7 +343,7 @@ jobs:
             ${{ runner.temp }}/legacy-playlist-failure.png
 
   mac-tests:
-    if: inputs.safari_only != true && inputs.playback_only != true && inputs.home_download_check != true
+    if: inputs.iphone_only != true && inputs.safari_only != true && inputs.playback_only != true && inputs.home_download_check != true
     runs-on: xcode-27
     timeout-minutes: 45
     steps:

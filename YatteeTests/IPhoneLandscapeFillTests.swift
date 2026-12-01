@@ -19,7 +19,12 @@ struct IPhoneLandscapeFillTests {
         let navigation = app.navigationCoordinator
         let scene = try #require(UIApplication.shared.foregroundWindowScene)
         let movie = try #require(Bundle(for: LandscapeFixture.self).url(forResource: "SeekColors", withExtension: "mp4"))
+        let settings = app.settingsManager
+        let oldAutoRotation = settings.rotateToMatchAspectRatio
+        settings.rotateToMatchAspectRatio = false
         defer {
+            settings.rotateToMatchAspectRatio = oldAutoRotation
+            OrientationManager.shared.unlock()
             player.stop()
             navigation.isPlayerExpanded = false
             ExpandedPlayerWindowManager.shared.hide(animated: false)
@@ -33,6 +38,9 @@ struct IPhoneLandscapeFillTests {
         player.pause(saveProgress: false)
         let backend = try #require(player.currentBackend as? MPVBackend)
         for _ in 0..<2 {
+            // Mirror the fullscreen control: iPhone locks to portrait by default.
+            // UIKit refuses a landscape geometry request until the mask allows it.
+            OrientationManager.shared.lock(to: .landscape)
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
             try await wait("Unpinched video covers the landscape window") {
                 guard navigation.isWideScreenLayoutActive, navigation.pinchPanscan == 1,
@@ -41,6 +49,7 @@ struct IPhoneLandscapeFillTests {
                 let frame = view.convert(view.bounds, to: window)
                 return bounds.width > bounds.height && frame.insetBy(dx: -2, dy: -2).contains(bounds)
             }
+            OrientationManager.shared.lock(to: .portrait)
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
             try await wait("Portrait restores fit") {
                 !navigation.isWideScreenLayoutActive && navigation.pinchPanscan == 0
@@ -53,7 +62,12 @@ struct IPhoneLandscapeFillTests {
         while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
-        try #require(condition(), "\(message)")
+        let app = AppEnvironment.shared
+        let view = (app.playerService.currentBackend as? MPVBackend)?.playerView
+        let frame = view.map { $0.convert($0.bounds, to: $0.window) } ?? .zero
+        let window = view?.window?.bounds ?? .zero
+        let nav = app.navigationCoordinator
+        try #require(condition(), "\(message); expanded=\(nav.isPlayerExpanded) wide=\(nav.isWideScreenLayoutActive) fill=\(nav.pinchPanscan) video=\(frame) window=\(window) time=\(app.playerService.state.currentTime)")
     }
 }
 #endif
