@@ -3,6 +3,13 @@ import Testing
 @testable import Yattee
 
 struct PersonalMusicLibraryTests {
+    @Test func originalRecordingMatchesDeviceMetadataAcrossDifferentLibraryIDs() {
+        let track = PersonalMusicTrack(id: "01", title: "Example", artist: "Artist", album: "Live", seconds: 242, videoID: nil)
+        #expect(track.sameRecording(title: "example", artist: "Artist", album: "Live", seconds: 242.7))
+        #expect(!track.sameRecording(title: "example", artist: "Artist", album: "Studio", seconds: 242))
+        #expect(!track.sameRecording(title: "example", artist: "Artist", album: "Live", seconds: 246))
+    }
+
     @Test func personalCatalogSurvivesGenericUpdateAndRejectsInvalidReplacement() throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

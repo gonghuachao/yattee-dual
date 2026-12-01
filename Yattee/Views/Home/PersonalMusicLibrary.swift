@@ -8,6 +8,15 @@ struct PersonalMusicTrack: Codable, Identifiable, Sendable {
     let seconds: Int
     let videoID: String?
 
+    func sameRecording(title otherTitle: String?, artist otherArtist: String?, album otherAlbum: String?, seconds duration: TimeInterval) -> Bool {
+        func same(_ a: String, _ b: String?) -> Bool {
+            a.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(
+                (b ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+        }
+        return same(title, otherTitle) && same(artist, otherArtist) && same(album, otherAlbum) &&
+            abs(duration - TimeInterval(seconds)) < 3
+    }
+
     var video: Video? {
         guard let videoID else { return nil }
         return Video(id: .global(videoID), title: title, description: nil,
@@ -83,7 +92,7 @@ private struct PersonalMusicLibraryView: View {
                 .buttonStyle(.plain)
             } else {
                 NavigationLink {
-                    SearchView(initialQuery: [track.title, track.artist].joined(separator: " "))
+                    PersonalMusicOriginalView(track: track)
                 } label: {
                     row(track)
                 }
@@ -99,7 +108,7 @@ private struct PersonalMusicLibraryView: View {
             Text(verbatim: [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.subheadline).foregroundStyle(.secondary)
             if track.videoID == nil {
-                Label("music.personal.find", systemImage: "magnifyingglass").font(.caption)
+                Label("music.personal.original", systemImage: "music.note").font(.caption)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -65,6 +65,12 @@
         }
       }
     },
+    "music.personal.original": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Play from Apple Music Library"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 Apple Music 资料库播放"}}}},
+    "music.personal.denied": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Music library access is off for Yattee."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Yattee 当前没有访问本机音乐资料库的权限。"}}}},
+    "music.personal.missing": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"This recording could not be identified in the music library on this device."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在这台设备的音乐资料库中未找到相同录音。"}}}},
+    "music.personal.failed": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Apple Music could not play this recording on this device."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Apple Music 暂时无法在这台设备上播放这个版本。"}}}},
+    "music.personal.play": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Play"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"播放"}}}},
+    "music.personal.pause": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Pause"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂停"}}}},
     "music.personal.title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"My Music"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"我的音乐"}}}},
     "music.personal.find": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Find this recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"查找这个版本"}}}},
     "home.youtube.playlistShortcut": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Playlist from YouTube Home"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 YouTube 首页建列表"}}}},
