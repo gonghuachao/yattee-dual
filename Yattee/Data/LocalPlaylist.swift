@@ -74,17 +74,13 @@ final class LocalPlaylist {
         }
     }
 
-    /// The first video's thumbnail URL for display.
+    /// The first video in playback order with artwork supplies the cover.
     ///
     /// Rewritten to the always-available `hqdefault` variant because the stored
     /// URL is the best advertised quality (often `maxresdefault`), which 404s
     /// for many older videos and would leave the cover blank.
     var thumbnailURL: URL? {
-        Thumbnail.reliableURL(
-            for: (items ?? []).sorted { $0.sortOrder < $1.sortOrder }
-                .first?
-                .thumbnailURL
-        )
+        Thumbnail.reliableURL(for: sortedItems.lazy.compactMap(\.thumbnailURL).first)
     }
 
     /// Sorted items by order.
@@ -217,9 +213,16 @@ final class LocalPlaylistItem {
 
     // MARK: - Computed Properties
 
-    /// The thumbnail URL if available.
+    /// Recommendations imported from YouTube Home may contain only an ID and title.
     var thumbnailURL: URL? {
-        thumbnailURLString.flatMap { URL(string: $0) }
+        if let thumbnailURLString, let url = URL(string: thumbnailURLString), url.scheme != nil {
+            return url
+        }
+        guard sourceRawValue == "global",
+              (globalProvider ?? ContentSource.youtubeProvider) == ContentSource.youtubeProvider,
+              videoID.utf8.count == 11,
+              videoID.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
     }
 
     /// The content source for this item.

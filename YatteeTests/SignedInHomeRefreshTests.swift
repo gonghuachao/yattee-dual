@@ -167,6 +167,33 @@ struct SignedInHomeRefreshTests {
         #expect(YouTubeRecommendationStore(defaults: defaults).rows == all)
     }
 
+    @Test func savedRecommendationsSupplyArtworkForWatchLaterAndOlderLists() throws {
+        let data = try DataManager(inMemory: true)
+        let playlist = data.watchLaterPlaylist()
+        #expect(playlist.thumbnailURL == nil)
+        let row = YouTubeRecommendation(id: "dQw4w9WgXcQ", title: "Saved recommendation")
+        data.addToPlaylist(row.video, playlist: playlist)
+        let item = try #require(playlist.sortedItems.first)
+        // Older Safari and Home imports saved only the video ID and title.
+        item.thumbnailURLString = nil
+        let expected = try #require(URL(string: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))
+        #expect(playlist.thumbnailURL == expected)
+        #expect(item.toVideo().thumbnailURLsByQuality.contains(expected))
+
+        item.globalProvider = "dailymotion"
+        #expect(item.thumbnailURL == nil)
+        data.addToPlaylist(YouTubeRecommendation(id: "aqz-KE-bpKQ", title: "Next video").video, playlist: playlist)
+        #expect(playlist.thumbnailURL?.lastPathComponent == "hqdefault.jpg")
+        #expect(playlist.thumbnailURL?.deletingLastPathComponent().lastPathComponent == "aqz-KE-bpKQ")
+
+        item.thumbnailURLString = "https://example.org/thumbnail.jpg"
+        #expect(playlist.thumbnailURL?.absoluteString == item.thumbnailURLString)
+        item.thumbnailURLString = nil
+        item.globalProvider = nil
+        item.videoID = "invalid/id?"
+        #expect(item.thumbnailURL == nil)
+    }
+
     @Test func temporaryPlaybackUsesArrangedOrderWithoutSavingAPlaylist() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
