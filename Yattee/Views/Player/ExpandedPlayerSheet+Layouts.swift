@@ -1932,9 +1932,7 @@ extension ExpandedPlayerSheet {
         .clipped() // Clip to screen bounds
         #if os(iOS)
         .onChange(of: isPanelVisible, initial: true) { _, visible in
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                navigationCoordinator?.pinchPanscan = visible ? 0 : 1
-            }
+            navigationCoordinator?.pinchPanscan = visible ? 0 : 1
         }
         #endif
         .animation(.easeInOut(duration: 0.3), value: panelSide)

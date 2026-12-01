@@ -260,12 +260,18 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Check recommendation pagination on iPhone
+      - name: Check recommendation pagination and landscape fill on iPhone
         run: |
-          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))] | (map(select(.name == "iPhone 17 Pro Max")) + .)[0].udid')
+          phones=$(xcrun simctl list devices available -j)
+          device=$(jq -r '[.devices[][] | select(.name == "iPhone 17 Pro Max")][0].udid // empty' <<< "$phones")
+          if [[ -z "$device" ]]; then
+            runtime=$(jq -er '[.devices | to_entries[] | select(any(.value[]; .name | startswith("iPhone")))][-1].key' <<< "$phones")
+            device=$(xcrun simctl create "iPhone 17 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max "$runtime") ||
+              device=$(jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid' <<< "$phones")
+          fi
           xcrun simctl bootstatus "$device" -b
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -resultBundlePath "$RUNNER_TEMP/iphone-home.xcresult" -quiet
-          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '.passedTests >= 5 and .failedTests == 0'
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests -only-testing:YatteeTests/IPhoneLandscapeFillTests -resultBundlePath "$RUNNER_TEMP/iphone-home.xcresult" -quiet
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '.passedTests >= 6 and .failedTests == 0'
 
   safari-import:
     if: inputs.playback_only != true && inputs.home_download_check != true
