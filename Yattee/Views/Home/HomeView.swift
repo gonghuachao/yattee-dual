@@ -472,6 +472,7 @@ struct HomeView: View {
     @ViewBuilder
     private var homeContent: some View {
         #if os(iOS)
+        PersonalMusicLibraryLink()
         if UIDevice.current.userInterfaceIdiom == .pad, let appEnvironment, !appEnvironment.settingsManager.incognitoModeEnabled {
             Button {
                 appEnvironment.navigationCoordinator.youtubeRecommendations.revealAfterImport = true

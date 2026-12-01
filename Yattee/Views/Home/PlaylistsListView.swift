@@ -213,8 +213,15 @@ struct PlaylistsListView: View {
         // Above the list rather than inside it: the rows are local data while
         // this is showing, and nothing else on screen says so.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let contextUnavailability {
-                DataContextUnavailableBanner(reason: contextUnavailability)
+            VStack(spacing: 0) {
+                #if os(iOS)
+                if !PersonalMusicLibrary.tracks.isEmpty {
+                    PersonalMusicLibraryLink().padding(8)
+                }
+                #endif
+                if let contextUnavailability {
+                    DataContextUnavailableBanner(reason: contextUnavailability)
+                }
             }
         }
         #if !os(tvOS)
