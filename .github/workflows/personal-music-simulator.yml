@@ -1,0 +1,51 @@
+name: Verify installed music catalog on iPad
+on:
+  push:
+    branches: [fix/ipad-caption-viewport-downloads]
+    paths:
+      - Yattee/Views/Home/PersonalMusic*.swift
+      - .github/workflows/personal-music-simulator.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installed-library:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start an iPad mini before compiling the application
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))] | (map(select(.name | startswith("iPad mini"))) + .)[0].udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - name: Build the simulator app
+        run: xcodebuild build -scheme Yattee -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -jobs 4 -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Open Home with a provisioned catalog and verify the on-device copy
+        run: |
+          xcrun simctl bootstatus "$DEVICE" -b
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/Yattee.app"
+          bundle=com.gonghuachao.yattee.dual
+          fixture="$RUNNER_TEMP/fixture.json"
+          cat > "$fixture" <<'JSON'
+          [{"id":"01","title":"Fixture One","artist":"Artist","album":"Album","seconds":120,"videoID":"abc123def45"},{"id":"02","title":"Fixture Two","artist":"Artist","album":"Album","seconds":99,"videoID":null}]
+          JSON
+          cp "$fixture" "$app/PersonalMusicLibrary.json"
+          xcrun simctl install "$DEVICE" "$app"
+          xcrun simctl launch "$DEVICE" "$bundle" -onboardingCompleted YES
+          data=$(xcrun simctl get_app_container "$DEVICE" "$bundle" data)
+          saved="$data/Library/Application Support/PersonalMusic/catalog.json"
+          for attempt in {1..60}; do
+            if test -s "$saved"; then break; fi
+            sleep 2
+          done
+          cmp "$fixture" "$saved"
+          xcrun simctl terminate "$DEVICE" "$bundle"
+          rm "$app/PersonalMusicLibrary.json"
+          xcrun simctl install "$DEVICE" "$app"
+          xcrun simctl launch "$DEVICE" "$bundle" -onboardingCompleted YES
+          data=$(xcrun simctl get_app_container "$DEVICE" "$bundle" data)
+          cmp "$fixture" "$data/Library/Application Support/PersonalMusic/catalog.json"
