@@ -1,6 +1,16 @@
 // Safari runs this on an explicit share. Only export visible, public video links.
 var ExtensionPreprocessingJS = {
     run: function (request) {
+        function readMetadata(parts) {
+            const values = parts.flatMap(part => (part || "").split(/\s*[·•]\s*/)).map(part => part.trim()).filter(part => part.length <= 64);
+            const viewLabel = values.find(part => /^(?:no views|[\d.,\s万萬亿億千百KMB]+\s*(?:views?\b|次(?:观看|觀看|播放|瀏覽))|(?:观看次数|觀看次數|播放量)[：:])/i.test(part));
+            const publishedText = values.find(part => /^(?:(?:streamed|premiered)\s+)?(?:\d+|an?|one)\s+(?:second|minute|hour|day|week|month|year)s?\s+ago$|^(?:yesterday|today|昨天|今天)$|^\d+\s*(?:秒钟?|分鐘|分钟|個?小時|个?小时|天|週|周|个?月|個月|年)前$/i.test(part));
+            return Object.fromEntries(Object.entries({viewLabel, publishedText}).filter(([, value]) => value));
+        }
+        function mountedMetadata(card) {
+            const nodes = card?.querySelectorAll?.("#metadata-line > span, .inline-metadata-item, .yt-content-metadata-view-model__metadata-text, .yt-content-metadata-view-model__metadata-row > span") || [];
+            return readMetadata(Array.from(nodes, node => node.textContent));
+        }
         const page = new URL(document.location.href);
         const result = { url: page.href };
         const official = ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(page.hostname);
@@ -24,7 +34,7 @@ var ExtensionPreprocessingJS = {
                 const rect = link.getBoundingClientRect?.();
                 const inView = rect && rect.bottom > 0 && rect.top < document.documentElement.clientHeight;
                 const group = inView ? visible : others;
-                if (group.length < 160) group.push({ id, title: Array.from(title).slice(0, 140).join("") });
+                if (group.length < 160) group.push({ id, title: Array.from(title).slice(0, 140).join(""), ...mountedMetadata(card) });
             }
             result.rows = visible.concat(others).slice(0, 160);
         } else if (official && (page.pathname === "/watch" || /^\/(?:live|shorts|clip)\//.test(page.pathname))) {

@@ -79,6 +79,10 @@ extension DataManager {
                     existingEntry.isLive = false
                     existingEntry.updateProgress(seconds: seconds, duration: duration)
                 }
+                if let published = video.publishedAt { existingEntry.publishedAt = published }
+                if let age = video.publishedText { existingEntry.publishedText = age }
+                if let count = video.viewCount { existingEntry.viewCount = count }
+                if let label = video.viewLabel { existingEntry.viewLabel = label }
                 entry = existingEntry
             } else {
                 let newEntry = WatchEntry.from(video: video)

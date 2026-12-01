@@ -55,6 +55,7 @@ final class Bookmark {
     var isLive: Bool = false
 
     /// View count if available.
+    var viewLabel: String?
     var viewCount: Int?
 
     /// When the video was published.
@@ -100,6 +101,7 @@ final class Bookmark {
         thumbnailURLString: String? = nil,
         isLive: Bool = false,
         viewCount: Int? = nil,
+        viewLabel: String? = nil,
         publishedAt: Date? = nil,
         publishedText: String? = nil,
         note: String? = nil,
@@ -122,6 +124,7 @@ final class Bookmark {
         self.thumbnailURLString = thumbnailURLString
         self.isLive = isLive
         self.viewCount = viewCount
+        self.viewLabel = viewLabel
         self.publishedAt = publishedAt
         self.publishedText = publishedText
         self.note = note
@@ -200,6 +203,7 @@ final class Bookmark {
             publishedAt: publishedAt,
             publishedText: publishedText,
             viewCount: viewCount,
+            viewLabel: viewLabel,
             likeCount: nil,
             thumbnails: Thumbnail.fallbackChain(for: thumbnailURL),
             isLive: isLive,
@@ -250,6 +254,7 @@ extension Bookmark {
             thumbnailURLString: video.bestThumbnail?.url.absoluteString,
             isLive: video.isLive,
             viewCount: video.viewCount,
+            viewLabel: video.viewLabel,
             publishedAt: video.publishedAt,
             publishedText: video.publishedText,
             tags: tags,

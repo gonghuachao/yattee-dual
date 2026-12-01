@@ -22,6 +22,7 @@ struct Download: Identifiable, Codable, Sendable, Equatable {
     let duration: TimeInterval
     let description: String?
     let viewCount: Int?
+    let viewLabel: String?
     let likeCount: Int?
     let dislikeCount: Int?
     let publishedAt: Date?
@@ -145,7 +146,7 @@ struct Download: Identifiable, Codable, Sendable, Equatable {
     // Don't persist speed-related fields
     enum CodingKeys: String, CodingKey {
         case id, videoID, title, channelName, channelID, channelThumbnailURL, channelSubscriberCount, channelURL
-        case thumbnailURL, duration, description, viewCount, likeCount, dislikeCount
+        case thumbnailURL, duration, description, viewCount, viewLabel, likeCount, dislikeCount
         case publishedAt, publishedText, streamURL, audioStreamURL, captionURL
         case audioLanguage, captionLanguage, httpHeaders, storyboard, status, progress, totalBytes, downloadedBytes
         case quality, formatID, localVideoPath, localAudioPath, localCaptionPath, localStoryboardPath, localThumbnailPath, localChannelThumbnailPath
@@ -170,6 +171,7 @@ struct Download: Identifiable, Codable, Sendable, Equatable {
         thumbnailURL = try container.decodeIfPresent(URL.self, forKey: .thumbnailURL)
         duration = try container.decode(TimeInterval.self, forKey: .duration)
         description = try container.decodeIfPresent(String.self, forKey: .description)
+        viewLabel = try container.decodeIfPresent(String.self, forKey: .viewLabel)
         viewCount = try container.decodeIfPresent(Int.self, forKey: .viewCount)
         likeCount = try container.decodeIfPresent(Int.self, forKey: .likeCount)
         dislikeCount = try container.decodeIfPresent(Int.self, forKey: .dislikeCount)
@@ -254,6 +256,7 @@ struct Download: Identifiable, Codable, Sendable, Equatable {
         self.duration = video.duration
         self.description = video.description
         self.viewCount = video.viewCount
+        self.viewLabel = video.viewLabel
         self.likeCount = video.likeCount
         self.dislikeCount = dislikeCount
         self.publishedAt = video.publishedAt
@@ -335,6 +338,7 @@ struct Download: Identifiable, Codable, Sendable, Equatable {
             publishedAt: publishedAt,
             publishedText: publishedText,
             viewCount: viewCount,
+            viewLabel: viewLabel,
             likeCount: likeCount,
             thumbnails: Thumbnail.fallbackChain(for: resolvedThumbnailURL),
             isLive: false,

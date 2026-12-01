@@ -84,6 +84,7 @@ struct HomeTopicRecommendations: View {
                                     .frame(width: 176, height: 99)
                                     .clipShape(RoundedRectangle(cornerRadius: 7))
                                     Text(verbatim: row.video.title).font(.subheadline.bold()).lineLimit(2)
+                                    VideoMetadataLine(video: row.video)
                                     Text(verbatim: row.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 .frame(width: 176, alignment: .leading)

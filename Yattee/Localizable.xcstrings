@@ -21302,6 +21302,12 @@
             "state" : "translated",
             "value" : "%@ views"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@次观看"
+          }
         }
       }
     },

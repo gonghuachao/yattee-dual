@@ -89,7 +89,9 @@ struct VideoCardView: View {
                 .fontWeight(.medium)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            VideoMetadataLine(video: video)
 
             Text(video.author.name)
                 .lineLimit(1)
@@ -100,16 +102,6 @@ struct VideoCardView: View {
                 Text(custom)
                     .font(metadataFont)
                     .foregroundStyle(.tertiary)
-            } else if video.viewCount != nil || video.formattedPublishedDate != nil {
-                if isCompact {
-                    CompactVideoMetadataLine(viewCount: video.formattedViewCount, publishedText: video.formattedPublishedDate)
-                        .font(metadataFont)
-                        .foregroundStyle(.tertiary)
-                } else {
-                    VideoMetadataLine(viewCount: video.formattedViewCount, publishedText: video.formattedPublishedDate)
-                        .font(metadataFont)
-                        .foregroundStyle(.tertiary)
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

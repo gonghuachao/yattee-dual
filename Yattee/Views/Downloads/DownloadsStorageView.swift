@@ -183,6 +183,8 @@ struct DownloadsStorageView: View {
                         .font(.subheadline)
                         .lineLimit(2)
 
+                    VideoMetadataLine(video: video)
+
                     Text(download.channelName)
                         .font(.caption)
                         .foregroundStyle(.secondary)

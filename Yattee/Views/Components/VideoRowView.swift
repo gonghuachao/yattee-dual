@@ -138,6 +138,8 @@ struct VideoRowView: View {
                 .font(titleFont)
                 .lineLimit(style == .large ? 3 : style == .regular ? 2 : 1)
 
+            VideoMetadataLine(video: video)
+
             HStack(spacing: 4) {
                 if style == .compact {
                     // In compact mode, show author and duration inline with dot separator
@@ -162,16 +164,10 @@ struct VideoRowView: View {
                 }
             }
 
-            if style != .compact {
-                if let custom = customMetadata {
-                    Text(custom)
-                        .font(metadataFont)
-                        .foregroundStyle(.tertiary)
-                } else if video.viewCount != nil || video.formattedPublishedDate != nil {
-                    VideoMetadataLine(viewCount: video.formattedViewCount, publishedText: video.formattedPublishedDate)
-                        .font(metadataFont)
-                        .foregroundStyle(.tertiary)
-                }
+            if style != .compact, let custom = customMetadata {
+                Text(custom)
+                    .font(metadataFont)
+                    .foregroundStyle(.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

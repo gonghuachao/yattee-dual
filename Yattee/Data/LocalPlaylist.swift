@@ -165,6 +165,11 @@ final class LocalPlaylistItem {
     /// Video duration in seconds.
     var duration: TimeInterval = 0
 
+    var publishedAt: Date?
+    var publishedText: String?
+    var viewCount: Int?
+    var viewLabel: String?
+
     /// Thumbnail URL string.
     var thumbnailURLString: String?
 
@@ -254,9 +259,10 @@ extension LocalPlaylistItem {
             description: nil,
             author: Author(id: authorID, name: authorName),
             duration: duration,
-            publishedAt: nil,
-            publishedText: nil,
-            viewCount: nil,
+            publishedAt: publishedAt,
+            publishedText: publishedText,
+            viewCount: viewCount,
+            viewLabel: viewLabel,
             likeCount: nil,
             thumbnails: Thumbnail.fallbackChain(for: thumbnailURL),
             isLive: isLive,
@@ -288,7 +294,7 @@ extension LocalPlaylistItem {
             externalURL = originalURL.absoluteString
         }
 
-        return LocalPlaylistItem(
+        let item = LocalPlaylistItem(
             sortOrder: sortOrder,
             videoID: video.id.videoID,
             sourceRawValue: sourceRaw,
@@ -304,5 +310,10 @@ extension LocalPlaylistItem {
             thumbnailURLString: video.bestThumbnail?.url.absoluteString,
             isLive: video.isLive
         )
+        item.publishedAt = video.publishedAt
+        item.publishedText = video.publishedText
+        item.viewCount = video.viewCount
+        item.viewLabel = video.viewLabel
+        return item
     }
 }

@@ -12,10 +12,12 @@ import SwiftUI
 struct YouTubeRecommendation: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let title: String
+    var publishedText: String?
+    var viewLabel: String?
 
     static let pageSize = 50
 
-    static func decode(_ data: Data, maxBytes: Int = 160_000) -> [Self] {
+    static func decode(_ data: Data, maxBytes: Int = 220_000) -> [Self] {
         guard data.count <= maxBytes, let rows = try? JSONDecoder().decode([Self].self, from: data) else { return [] }
         var seen = Set<String>()
         return rows.compactMap { item in
@@ -23,7 +25,10 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable, Sendable {
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
             }), !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   item.title.count <= 180, item.title.utf8.count <= 720, seen.insert(item.id).inserted else { return nil }
-            return item
+            var row = item
+            row.publishedText = item.publishedText.map { String($0.prefix(64)) }
+            row.viewLabel = item.viewLabel.map { String($0.prefix(64)) }
+            return row
         }
     }
 }
@@ -47,7 +52,7 @@ final class YouTubeRecommendationStore {
         self.defaults = defaults
         fromSafari = defaults.bool(forKey: Self.safariKey)
         safariRemainder = YouTubeRecommendation.decode(defaults.data(forKey: Self.remainderKey) ?? Data())
-        rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data(), maxBytes: 900_000)
+        rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data(), maxBytes: 1_500_000)
     }
 
     func replace(with data: Data, fromSafari: Bool = false, feed: YouTubeHomeFeed? = nil) -> Bool {
@@ -242,9 +247,12 @@ struct YouTubeRecommendationShelf: View {
                                         }
                                     Text(verbatim: row.title).font(.subheadline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                                         .padding(.trailing, selecting ? 0 : 42).frame(maxWidth: .infinity, alignment: .leading)
+                                    VideoMetadataLine(video: row.video)
+                                        .padding(.trailing, selecting ? 0 : 42)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             .accessibilityLabel(Text(verbatim: row.title))
+                            .accessibilityValue(Text(verbatim: row.video.cardMetadata ?? ""))
                             .overlay(alignment: .bottomTrailing) {
                                 if !selecting { RecommendationActions(video: row.video, app: environment) }
                             }

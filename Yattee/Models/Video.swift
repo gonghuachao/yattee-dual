@@ -33,6 +33,9 @@ struct Video: Identifiable, Codable, Sendable {
     /// View count if available.
     let viewCount: Int?
 
+    /// A localized, often rounded count supplied on a YouTube recommendation card.
+    let viewLabel: String?
+
     /// Like count if available.
     let likeCount: Int?
 
@@ -65,6 +68,7 @@ struct Video: Identifiable, Codable, Sendable {
         publishedAt: Date?,
         publishedText: String?,
         viewCount: Int?,
+        viewLabel: String? = nil,
         likeCount: Int?,
         thumbnails: [Thumbnail],
         isLive: Bool,
@@ -81,6 +85,7 @@ struct Video: Identifiable, Codable, Sendable {
         self.publishedAt = publishedAt
         self.publishedText = publishedText
         self.viewCount = viewCount
+        self.viewLabel = viewLabel
         self.likeCount = likeCount
         self.thumbnails = thumbnails
         self.isLive = isLive
@@ -121,7 +126,7 @@ struct Video: Identifiable, Codable, Sendable {
     ///
     /// Only what is shown changes: the video handed to the player and the queue
     /// keeps its ID, which is the part that plays.
-    static func metadataUnavailable(for videoID: String, title: String) -> Video {
+    static func metadataUnavailable(for videoID: String, title: String, publishedText: String? = nil, viewLabel: String? = nil) -> Video {
         Video(
             id: .global(videoID),
             title: title,
@@ -129,8 +134,9 @@ struct Video: Identifiable, Codable, Sendable {
             author: Author(id: "", name: ""),
             duration: 0,
             publishedAt: nil,
-            publishedText: nil,
+            publishedText: publishedText,
             viewCount: nil,
+            viewLabel: viewLabel,
             likeCount: nil,
             thumbnails: [],
             isLive: false,
@@ -197,6 +203,13 @@ struct Video: Identifiable, Codable, Sendable {
     var formattedViewCount: String? {
         guard let viewCount else { return nil }
         return CountFormatter.compact(viewCount)
+    }
+
+    var cardMetadata: String? {
+        let count = viewCount.map { $0.formatted(.number.notation(.compactName)) }
+        let views = count.map { String(localized: "video.views \($0)") } ?? viewLabel
+        let facts = [formattedPublishedDate, views].compactMap { $0 }.filter { !$0.isEmpty }
+        return facts.isEmpty ? nil : facts.joined(separator: " · ")
     }
 
     /// Formatted published date, preferring parsed Date over API-provided text.
@@ -520,6 +533,7 @@ extension Video: Equatable {
             && lhs.author == rhs.author
             && lhs.duration == rhs.duration
             && lhs.viewCount == rhs.viewCount
+            && lhs.viewLabel == rhs.viewLabel
             && lhs.likeCount == rhs.likeCount
             && lhs.publishedAt == rhs.publishedAt
             && lhs.publishedText == rhs.publishedText

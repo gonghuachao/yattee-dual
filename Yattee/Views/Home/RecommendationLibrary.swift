@@ -9,7 +9,9 @@
 import SwiftUI
 
 extension YouTubeRecommendation {
-    var video: Video { Video.metadataUnavailable(for: id, title: title) }
+    var video: Video {
+        Video.metadataUnavailable(for: id, title: title, publishedText: publishedText, viewLabel: viewLabel)
+    }
 }
 
 struct RecommendationActions: View {
@@ -134,9 +136,14 @@ struct RecommendationPlaylistEditor: View {
                     }
                 }
                 Section {
-                    ForEach(videos) { video in Text(verbatim: video.title) }
-                        .onMove { videos.move(fromOffsets: $0, toOffset: $1) }
-                        .onDelete { videos.remove(atOffsets: $0) }
+                    ForEach(videos) { video in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: video.title)
+                            VideoMetadataLine(video: video)
+                        }
+                    }
+                    .onMove { videos.move(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { videos.remove(atOffsets: $0) }
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -184,8 +191,13 @@ struct PlaylistOrderSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(items, id: \.id) { item in Text(verbatim: item.title) }
-                    .onMove { items.move(fromOffsets: $0, toOffset: $1) }
+                ForEach(items, id: \.id) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: item.title)
+                        VideoMetadataLine(video: item.toVideo())
+                    }
+                }
+                .onMove { items.move(fromOffsets: $0, toOffset: $1) }
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle(Text("library.reorder"))

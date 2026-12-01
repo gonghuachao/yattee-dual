@@ -155,6 +155,7 @@ struct TopicRecommendationsView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: result.video.title).font(.headline)
+                    VideoMetadataLine(video: result.video)
                     if !result.video.author.name.isEmpty {
                         Text(verbatim: result.video.author.name).font(.caption).foregroundStyle(.secondary)
                     }

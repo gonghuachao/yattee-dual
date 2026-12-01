@@ -60,6 +60,7 @@ struct QueueItemRow: View {
                         .lineLimit(2)
                         .foregroundStyle(isCurrentlyPlaying ? .secondary : .primary)
 
+                    VideoMetadataLine(video: queuedVideo.video)
                     Text(queuedVideo.video.author.name)
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -39,7 +39,9 @@ class ShareViewController: UIViewController {
                 let rows = (page?["rows"] as? [[String: String]])?.prefix(160).compactMap { row -> SharedRecommendation? in
                     guard let id = row["id"], id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
                           let title = row["title"], !title.isEmpty else { return nil }
-                    return SharedRecommendation(id: id, title: String(title.prefix(140)))
+                    return SharedRecommendation(id: id, title: String(title.prefix(140)),
+                                                publishedText: row["publishedText"].map { String($0.prefix(64)) },
+                                                viewLabel: row["viewLabel"].map { String($0.prefix(64)) })
                 }
                 DispatchQueue.main.async {
                     if let rows {
@@ -56,7 +58,7 @@ class ShareViewController: UIViewController {
     }
 
     private func sendRows(_ rows: [SharedRecommendation], host: String) {
-        guard let data = try? JSONEncoder().encode(rows), data.count <= 160_000 else {
+        guard let data = try? JSONEncoder().encode(rows), data.count <= 220_000 else {
             showSelectionTooLarge()
             return
         }
@@ -213,6 +215,8 @@ class ShareViewController: UIViewController {
 private struct SharedRecommendation: Codable, Identifiable, Sendable {
     let id: String
     let title: String
+    let publishedText: String?
+    let viewLabel: String?
 }
 
 /// Safari supplies a snapshot when Share is tapped. Selection never navigates the web page.
@@ -234,7 +238,13 @@ private struct SafariRecommendationPicker: View {
                             if let index { picked.remove(at: index) } else { picked.append(row) }
                         } label: {
                             HStack {
-                                Text(verbatim: row.title).multilineTextAlignment(.leading)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: row.title).multilineTextAlignment(.leading)
+                                    let facts = [row.publishedText, row.viewLabel].compactMap { $0 }
+                                    if !facts.isEmpty {
+                                        Text(verbatim: facts.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
                                 Spacer()
                                 if let index {
                                     Text(verbatim: String(index + 1)).monospacedDigit().foregroundStyle(.tint)

@@ -9,6 +9,20 @@ import Testing
 
 @MainActor
 struct SignedInHomeRefreshTests {
+    @Test func importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable() throws {
+        let data = Data(#"[{"id":"a_B-c9d8e7F","title":"Coffee","publishedText":"12 天前","viewLabel":"1.2万次观看"},{"id":"b_B-c9d8e7F","title":"Older import"}]"#.utf8)
+        let rows = YouTubeRecommendation.decode(data)
+        try #require(rows.count == 2)
+        let video = rows[0].video
+        let expected = "12 天前 · 1.2万次观看"
+        #expect(video.cardMetadata == expected)
+        #expect(LocalPlaylistItem.from(video: video, sortOrder: 0).toVideo().cardMetadata == expected)
+        #expect(WatchEntry.from(video: video).toVideo().cardMetadata == expected)
+        #expect(Bookmark.from(video: video).toVideo().cardMetadata == expected)
+        #expect(rows[1].video.cardMetadata == nil)
+        #expect(Video.metadataUnavailable(for: video.id.videoID, title: video.title, viewLabel: "12K views").cardMetadata == "12K views")
+    }
+
     @Test func refreshAfterReturningFromPlaybackKeepsTheFullPage() async throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))

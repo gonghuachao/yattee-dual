@@ -242,6 +242,7 @@ extension ExpandedPlayerSheet {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
+                VideoMetadataLine(video: video)
                 Text(video.author.name)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))

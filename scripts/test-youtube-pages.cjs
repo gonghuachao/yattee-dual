@@ -298,3 +298,34 @@ test("pagination advances past a stale sentinel and keeps waiting for a slow con
     assert.equal(JSON.parse(read().rows)[0].id, "00000000002");
     assert.deepEqual(scrolled, ["next"]);
 });
+
+test("Home and Safari preserve the upload age and views of the same mounted card", () => {
+    const location = new URL("https://m.youtube.com/");
+    const card = {
+        querySelector: () => ({textContent:"Coffee"}),
+        querySelectorAll: () => ["Uploader", "12 天前", "1.2万次观看", "4 人正在观看"].map(textContent => ({textContent}))
+    };
+    const link = {href:"/watch?v=a_B-c9d8e7F", innerText:"Coffee", getAttribute: () => null,
+        getClientRects: () => [1], closest: sel => sel.startsWith("[hidden]") ? null : card};
+    const ctx = {URL, location, document:{location, querySelectorAll:() => [link]}, window:{ytcfg:{get:() => true}}};
+    vm.runInNewContext(source("YatteeShareExtension/YouTubePage.js"), ctx);
+    let shared;
+    ctx.ExtensionPreprocessingJS.run({completionFunction: page => { shared = page.rows; }});
+    const native = JSON.parse(vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), ctx));
+    const expected = {id:"a_B-c9d8e7F", title:"Coffee", publishedText:"12 天前", viewLabel:"1.2万次观看"};
+    assert.deepEqual(JSON.parse(JSON.stringify(shared)), [expected]);
+    assert.deepEqual(native, [expected]);
+});
+
+test("structured recommendation renderers distinguish view counts from concurrent viewers", () => {
+    const location = new URL("https://www.youtube.com/");
+    const contents = [
+        {videoRenderer:{videoId:"a_B-c9d8e7F", title:{simpleText:"Film"}, publishedTimeText:{simpleText:"12 days ago"}, shortViewCountText:{simpleText:"12K views"}}},
+        {videoRenderer:{videoId:"b_B-c9d8e7F", title:{simpleText:"Live"}, viewCountText:{simpleText:"100 watching"}}},
+        {lockupViewModel:{contentId:"c_B-c9d8e7F", contentType:"LOCKUP_CONTENT_TYPE_VIDEO", metadata:{lockupMetadataViewModel:{title:{content:"Album"},metadata:{contentMetadataViewModel:{metadataRows:[{metadataParts:[{text:{content:"3K views"}},{text:{content:"2 months ago"}}]}]}}}}}}
+    ];
+    const tabs = [{tabRenderer:{selected:true,content:{richGridRenderer:{contents}}}}];
+    const ctx = {URL, location, window:{ytcfg:{get:() => true},ytInitialData:{contents:{singleColumnBrowseResultsRenderer:{tabs}}}}, document:{querySelectorAll:() => []}};
+    const rows = JSON.parse(vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), ctx));
+    assert.deepEqual(rows.map(r => [r.publishedText, r.viewLabel]), [["12 days ago","12K views"],[undefined,undefined],["2 months ago","3K views"]]);
+});
