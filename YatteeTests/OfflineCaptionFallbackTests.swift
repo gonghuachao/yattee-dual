@@ -17,6 +17,24 @@ struct OfflineCaptionFallbackTests {
                                                           useSonnet: false, requireBilingual: repair)
     }
 
+    @Test func namedEnglishTrackIsReadableWithoutChangingAlternateTracks() throws {
+        let base = URL(string: "https://instance.example")!
+        let path = "/api/v1/captions/WgUZmfTjwcs"
+        let english = InvidiousCaption(label: "English", languageCode: "en", url: path + "?label=English")
+        let auto = InvidiousCaption(label: "English (auto-generated)", languageCode: "en", url: path + "?label=English+%28auto-generated%29")
+        let region = InvidiousCaption(label: "English (US)", languageCode: "en-US", url: path + "?label=English+%28US%29")
+        let original = "https://instance.example/companion" + english.url
+        let tracks = InvidiousCaption.tracks([english], baseURL: base)
+        let source = try #require(DualSubtitlePreferences.match("en", in: tracks))
+        #expect(source.url.absoluteString == original + "&lang=en")
+        for alternate in [auto, region] {
+            let urls = InvidiousCaption.tracks([english, alternate], baseURL: base).map(\.url.absoluteString)
+            #expect(urls == [original, "https://instance.example/companion" + alternate.url])
+        }
+        let explicit = InvidiousCaption(label: "English", languageCode: "en", url: path + "?lang=en")
+        #expect(InvidiousCaption.tracks([explicit], baseURL: base).first?.url.query == "lang=en")
+    }
+
     @Test func emptyOrSyntheticTracksAllowVideoOnly() async throws {
         #expect(try await prepare([]) == nil)
         #expect(try await prepare([.youtubeTranslation(target: "zh-Hans")]) == nil)

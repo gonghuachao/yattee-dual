@@ -1371,7 +1371,7 @@ private struct InvidiousVideoDetails: Decodable, Sendable {
 
     nonisolated func toCaptions(baseURL: URL) -> [Caption] {
         guard let captions else { return [] }
-        return captions.compactMap { $0.toCaption(baseURL: baseURL) }
+        return InvidiousCaption.tracks(captions, baseURL: baseURL)
     }
 
     nonisolated func toStoryboards(instanceBaseURL: URL) -> [Storyboard] {
@@ -1379,20 +1379,27 @@ private struct InvidiousVideoDetails: Decodable, Sendable {
     }
 }
 
-private struct InvidiousCaption: Decodable, Sendable {
+struct InvidiousCaption: Decodable, Sendable {
     let label: String
     let languageCode: String
     let url: String
 
-    nonisolated func toCaption(baseURL: URL) -> Caption? {
-        // Prepend /companion to route through companion service
-        let companionURL = "/companion" + url
-        guard let fullURL = URL(string: companionURL, relativeTo: baseURL) else { return nil }
-        return Caption(
-            label: label,
-            languageCode: languageCode,
-            url: fullURL
-        )
+    nonisolated static func tracks(_ captions: [Self], baseURL: URL) -> [Caption] {
+        // Keep the exact label when there are alternate tracks or regional
+        // variants in the same language family.
+        let families = Dictionary(grouping: captions) { DualSubtitlePreferences.languageKey($0.languageCode) }
+        return captions.compactMap { row in
+            guard var url = URL(string: "/companion" + row.url, relativeTo: baseURL)?.absoluteURL else { return nil }
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            if row.url.hasPrefix("/api/v1/captions/"), items?.map(\.name) == ["label"],
+               !row.languageCode.isEmpty, !row.label.contains("auto-generated"),
+               families[DualSubtitlePreferences.languageKey(row.languageCode)]?.count == 1 {
+                // Named manual tracks can return 404 for YouTube's display label.
+                // Keep the label and supply Invidious's unambiguous language selector.
+                url = url.appending(queryItems: [.init(name: "lang", value: row.languageCode)])
+            }
+            return Caption(label: row.label, languageCode: row.languageCode, url: url)
+        }
     }
 }
 
