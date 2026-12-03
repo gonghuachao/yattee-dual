@@ -36,6 +36,7 @@ final class NavigationCoordinator {
         guard let link = YouTubeHomeVideo(url) else { return }
         let title = youtubeRecommendations.rows.first { $0.id == link.videoID }?.title
         let video = title.map { Video.metadataUnavailable(for: link.videoID, title: $0) } ?? Video.metadataPlaceholder(for: link.videoID)
+        environment.instancesManager.prepareTopicPlayback(for: video)
         // Let the ordinary player resolve the stream once; show its loading and error UI immediately.
         environment.playerService.openVideo(video, startTime: startTime, forceStartTime: startTime != nil)
     }

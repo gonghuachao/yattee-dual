@@ -34,12 +34,12 @@ final class YouTubeHomeFeed {
         case added([YouTubeRecommendation]), duplicates, timedOut, unavailable
     }
 
-    func nextPage(excluding ids: Set<String>) async -> Page {
+    func nextPage(excluding ids: Set<String>, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         if web.url == nil { openHome() }
-        return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false)
+        return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false, watched: watched)
     }
 
-    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool) async -> Page {
+    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         guard let reader = Self.reader else { return .unavailable }
         var seen = ids
         var rows: [YouTubeRecommendation] = []
@@ -66,7 +66,10 @@ final class YouTubeHomeFeed {
                     idleDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                 }
                 readHome = true
-                for row in batch where seen.insert(row.id).inserted { rows.append(row) }
+                let watchedIDs = batch.isEmpty ? Set<String>() : watched(Set(batch.map(\.id)))
+                for row in batch where seen.insert(row.id).inserted {
+                    if !watchedIDs.contains(row.id) { rows.append(row) }
+                }
                 if rows.count == limit || ContinuousClock.now >= idleDeadline { break }
             }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return .unavailable }

@@ -225,7 +225,8 @@ jobs:
         if: inputs.captions_only == true
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/PersonalMusicLibraryTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/MeteredCaptionWindowTests -only-testing:YatteeTests/SignedInHomeRefreshTests/importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable -resultBundlePath "$RUNNER_TEMP/native-captions.xcresult" -quiet
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests/safariRefreshMovesOnlyUnseenCardsToTheFront -only-testing:YatteeTests/SignedInHomeRefreshTests/repeatedHomeCanReadBeyondExistingAndWatchedVideos -only-testing:YatteeTests/SignedInHomeRefreshTests/directHomeCardHasASourceWithoutAccountSetup -only-testing:YatteeTests/PersonalMusicLibraryTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/MeteredCaptionWindowTests -only-testing:YatteeTests/SignedInHomeRefreshTests/importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable -resultBundlePath "$RUNNER_TEMP/native-captions.xcresult" -quiet
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/native-captions.xcresult" | jq -e '.passedTests >= 4 and .failedTests == 0'
 
       - name: Verify signed-in Home and offline downloads in the iPad simulator

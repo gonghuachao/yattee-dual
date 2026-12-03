@@ -23,6 +23,59 @@ struct SignedInHomeRefreshTests {
         #expect(Video.metadataUnavailable(for: video.id.videoID, title: video.title, viewLabel: "12K views").cardMetadata == "12K views")
     }
 
+    @Test func repeatedHomeCanReadBeyondExistingAndWatchedVideos() async throws {
+        let feed = YouTubeHomeFeed()
+        let cards = (0..<90).map { "<a href='/watch?v=\(String(format: "%011d", $0))'>Video \($0)</a>" }.joined()
+        feed.web.loadHTMLString("<script>window.ytcfg={get:()=>true}</script>" + cards, baseURL: URL(string: "https://www.youtube.com/"))
+        _ = await feed.collect(interactive: true)
+        let ids = (0..<90).map { String(format: "%011d", $0) }
+        let watched = Set(ids[28..<38])
+        let page = await feed.nextPage(excluding: Set(ids.prefix(28)), watched: { $0.intersection(watched) })
+        guard case let .added(rows) = page else { Issue.record("Expected unseen recommendations"); return }
+        #expect(rows.map(\.id) == Array(ids[38..<88]))
+    }
+
+    @Test func directHomeCardHasASourceWithoutAccountSetup() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let instances = InstancesManager(defaults: defaults)
+        let app = AppEnvironment(settingsManager: SettingsManager(defaults: defaults), instancesManager: instances,
+                                 dataManager: try DataManager(inMemory: true), navigationCoordinator: NavigationCoordinator(defaults: defaults))
+        let video = Video.metadataPlaceholder(for: "dQw4w9WgXcQ")
+        app.playerService.state.setCurrentVideo(video, stream: nil)
+        app.playerService.state.setPlaybackState(.playing)
+        #expect(instances.instance(for: video) == nil)
+        app.navigationCoordinator.openYouTubeRecommendation(try #require(URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")), in: app)
+        #expect(instances.instance(for: video)?.url == TopicRecommendations.publicInstance.url)
+    }
+
+    @Test func safariRefreshMovesOnlyUnseenCardsToTheFront() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = YouTubeRecommendationStore(defaults: defaults)
+        let rows = (0..<33).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Sample") }
+        _ = store.replace(with: try JSONEncoder().encode(Array(rows.prefix(30))), fromSafari: true)
+        store.requestSafariPage(prepend: true)
+        #expect(store.rows == Array(rows[28..<30]) + Array(rows.prefix(28)))
+        store.requestSafariPage(prepend: true)
+        #expect(store.awaitingSafariPage)
+        _ = store.replace(with: try JSONEncoder().encode(rows), fromSafari: true)
+        #expect(store.rows == Array(rows.suffix(3)) + Array(rows[28..<30]) + Array(rows.prefix(28)))
+        store.requestSafariPage(prepend: true)
+        _ = store.replace(with: try JSONEncoder().encode(rows), fromSafari: true)
+        #expect(store.lastAppendCount == 0)
+        store.requestSafariPage(prepend: true)
+        let reopened = YouTubeRecommendationStore(defaults: defaults)
+        #expect(reopened.awaitingSafariPage)
+        let extra = YouTubeRecommendation(id: "99999999999", title: "New")
+        _ = reopened.replace(with: try JSONEncoder().encode(rows + [extra]), fromSafari: true)
+        #expect(reopened.rows == [extra] + store.rows)
+        _ = reopened.replace(with: try JSONEncoder().encode(rows), fromSafari: true)
+        #expect(reopened.rows == [extra] + store.rows)
+    }
+
     @Test func refreshAfterReturningFromPlaybackKeepsTheFullPage() async throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
