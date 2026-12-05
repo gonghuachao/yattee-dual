@@ -53,7 +53,11 @@ struct HomeTopicRecommendations: View {
             }
             ForEach(previews, id: \.topic.id) { group in
                 HStack {
-                    Text(verbatim: group.topic.name).font(.subheadline.bold())
+                    Button {
+                        app.navigationCoordinator.router.select(.recommendationTopic(group.topic.id))
+                    } label: {
+                        Label(group.topic.name, systemImage: "slider.horizontal.3").font(.subheadline.bold())
+                    }
                     Spacer()
                     if store.pending[group.topic.id] != nil { ProgressView().controlSize(.small) }
                     Button {
@@ -83,6 +87,7 @@ struct HomeTopicRecommendations: View {
                                     } placeholder: { Rectangle().fill(.quaternary) }
                                     .frame(width: 176, height: 99)
                                     .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    if row.discovery == true { Label("discovery.angle", systemImage: "safari").font(.caption).foregroundStyle(.secondary) }
                                     Text(verbatim: row.video.title).font(.subheadline.bold()).lineLimit(2)
                                     VideoMetadataLine(video: row.video)
                                     Text(verbatim: row.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -124,7 +129,10 @@ struct HomeTopicRecommendations: View {
                 if !keyError, let topicAwaitingKey {
                     hasKey = true
                     Task { await store.refresh(topicAwaitingKey, in: app, language: locale.identifier) }
-                } else if !keyError { loadOnFirstVisit() }
+                } else if !keyError {
+                    hasKey = true
+                    Task { await store.refreshHome(in: app, language: locale.identifier) }
+                }
                 topicAwaitingKey = nil
             }
         }
@@ -137,9 +145,7 @@ struct HomeTopicRecommendations: View {
     }
     private func loadOnFirstVisit() {
         hasKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account)?.isEmpty == false
-        if store.shouldStartHomeRefresh(hasKey: hasKey) {
-            Task { await store.refreshHome(in: app, language: locale.identifier) }
-        }
+
     }
 }
 #endif

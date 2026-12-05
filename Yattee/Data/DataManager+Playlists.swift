@@ -24,9 +24,14 @@ extension DataManager {
         return playlist
     }
 
+    static let watchLaterID = UUID(uuidString: "bdcb968b-be71-472e-9f2f-aa077112f667")!
+
+    func isInWatchLater(_ video: Video) -> Bool {
+        playlist(forID: Self.watchLaterID)?.contains(videoID: video.id.videoID) == true
+    }
+
     func watchLaterPlaylist() -> LocalPlaylist {
-        let id = UUID(uuidString: "bdcb968b-be71-472e-9f2f-aa077112f667")!
-        return playlist(forID: id) ?? createPlaylist(title: String(localized: "library.watchLater"), id: id)
+        playlist(forID: Self.watchLaterID) ?? createPlaylist(title: String(localized: "library.watchLater"), id: Self.watchLaterID)
     }
 
     func reorderPlaylist(_ playlist: LocalPlaylist, itemIDs: [UUID]) {

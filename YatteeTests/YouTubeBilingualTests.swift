@@ -197,13 +197,32 @@ struct YouTubeBilingualTests {
     #if os(iOS)
 
 
+    @Test func offlineQuickActionTracksProgressAndResumesExistingDownloads() {
+        #expect(OfflineSaveState(status: nil, preparing: false, progress: nil) == .available)
+        #expect(OfflineSaveState(status: nil, preparing: true, progress: nil) == .preparing)
+        #expect(OfflineSaveState(status: .queued, preparing: true, progress: nil) == .queued)
+        let known = DownloadProgressInfo(progress: 0.42, isIndeterminate: false)
+        #expect(OfflineSaveState(status: .downloading, preparing: false, progress: known) == .downloading(42))
+        let unknown = DownloadProgressInfo(progress: 0, isIndeterminate: true)
+        #expect(OfflineSaveState(status: .downloading, preparing: false, progress: unknown) == .downloading(nil))
+        #expect(OfflineSaveState(status: .paused, preparing: false, progress: nil).canStart)
+        #expect(OfflineSaveState(status: .failed, preparing: false, progress: nil).canStart)
+        #expect(!OfflineSaveState(status: .completed, preparing: true, progress: nil).canStart)
+        #expect(!OfflineSaveState.downloading(42).canStart)
+    }
+
     @MainActor @Test func libraryKeepsBookmarksWatchLaterAndPlaylistOrder() throws {
         let data = try DataManager.preview()
         let a = YouTubeRecommendation(id: "c1UbW3cKGe0", title: "Cold brew").video
         let b = YouTubeRecommendation(id: "zjkBMFhNj_g", title: "Lecture").video
+        let initialPlaylistCount = data.playlists().count
+        #expect(!data.isInWatchLater(a))
+        #expect(data.playlists().count == initialPlaylistCount)
         let later = data.watchLaterPlaylist()
         data.addToPlaylist(a, playlist: later)
         data.addToPlaylist(a, playlist: later)
+        #expect(data.isInWatchLater(a))
+        #expect(!data.isInWatchLater(b))
         #expect(data.watchLaterPlaylist().sortedItems.filter { $0.videoID == a.id.videoID }.count == 1)
         data.addBookmark(for: b)
         #expect(data.isBookmarked(videoID: b.id.videoID))

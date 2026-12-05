@@ -18,6 +18,50 @@ struct TopicRecommendationTests {
     private let first = Video.metadataUnavailable(for: "DemoVideo01", title: "Studio lighting")
     private let second = Video.metadataUnavailable(for: "DemoVideo02", title: "Portrait lighting")
 
+    @Test func interestMemoryIgnoresSeekAndReplayAndExpiresImpressions() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let memory = DiscoveryMemory(defaults: defaults)
+        let now = Date()
+        func sample(_ position: Int, _ elapsed: Int) {
+            memory.sample(video: first, time: Double(position), duration: 100, at: now.addingTimeInterval(Double(elapsed)))
+        }
+        sample(0, 0); sample(5, 5); sample(90, 6); sample(95, 11)
+        memory.interrupt()
+        sample(0, 12); sample(5, 17)
+        #expect(memory.viewing.first?.seconds == 10)
+        memory.glimpse("shown", at: now)
+        memory.setHidden("dismissed", true)
+        let reopened = DiscoveryMemory(defaults: defaults)
+        #expect(reopened.suppressed(at: now) == ["shown", "dismissed"])
+        #expect(reopened.suppressed(at: now.addingTimeInterval(8 * 86400)) == ["dismissed"])
+        reopened.setHidden("dismissed", false)
+        #expect(!reopened.suppressed().contains("dismissed"))
+        let titles = ["Travel", "Birds", "Cities", "Optics", "Optics rig", "Camera optics"]
+        #expect(memory.order(titles, tags: ["optics"], useViewing: false) == [3,4,5,0,1,2])
+    }
+
+    @Test func reservesPlacesForTwoAdjacentAnglesAndHonorsExclusions() async throws {
+        var topic = RecommendationTopic(name: "Engineering")
+        topic.steering = "first-hand accounts"
+        let ids = (0..<16).map { String(format: "candidate%02d", $0) }
+        let rows = try await TopicRecommendations.load(topic: topic, language: "zh", interests: ["Tagged: optics"],
+            excluded: [ids[0]], search: { query in
+                let start = Int(query)! * 3
+                return ids[start...min(start + 3, 15)].map { Video.metadataUnavailable(for: $0, title: $0) }
+            }, ask: { stage, _, input in
+                #expect(input.steering == "first-hand accounts")
+                #expect(input.interests == ["Tagged: optics"])
+                if case .plan = stage { return Data(#"{"queries":["0","1","2","3","4"]}"#.utf8) }
+                let candidates = try #require(input.candidates)
+                #expect(!candidates.contains { $0.id == ids[0] })
+                return try JSONSerialization.data(withJSONObject: ["choices": candidates.map { ["id": $0.id, "reason": "Specific case"] }])
+            })
+        #expect(rows.count == 12)
+        #expect(rows.filter { ids[10...].contains($0.id.videoID) }.count >= 2)
+    }
+
     @Test func refreshOnlyRanksFreshCandidates() async throws {
         var topic = RecommendationTopic(name: "Photography")
         topic.results = [.init(video: first, reason: "previous")]
@@ -95,15 +139,13 @@ struct TopicRecommendationTests {
         #expect(renamed.refreshedAt == nil)
     }
 
-    @Test func firstVisitNeedsAKeyAndCanOnlyStartOneBoundedFill() async throws {
+    @Test func manualHomeRefreshFillsFiveTopicsAndKeepsTalksOnUpgrade() async throws {
         let suite = "TopicHome." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = TopicRecommendationStore(defaults: defaults)
         store.add("Gardening")
-        #expect(!store.shouldStartHomeRefresh(hasKey: false))
-        #expect(store.shouldStartHomeRefresh(hasKey: true))
-        #expect(!store.shouldStartHomeRefresh(hasKey: true))
+        #expect(store.topics.first?.steering != nil)
         var calls = 0
         await store.refreshHome { _ in
             calls += 1
@@ -112,9 +154,9 @@ struct TopicRecommendationTests {
         }
         #expect(calls == 5)
         let reopened = TopicRecommendationStore(defaults: defaults)
-        #expect(!reopened.shouldStartHomeRefresh(hasKey: true))
+        #expect(reopened.topics.map(\.id) == store.topics.map(\.id))
         let preview = reopened.homePreviews(excluding: [first.id.videoID])
-        #expect(preview.count == 6)
+        #expect(preview.count == 7)
         let ids = preview.flatMap { $0.rows.map { $0.video.id.videoID } }
         #expect(preview.filter { !$0.rows.isEmpty }.allSatisfy { $0.rows.count == 12 })
         #expect(Set(ids).count == 60)

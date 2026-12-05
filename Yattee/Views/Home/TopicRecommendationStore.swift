@@ -23,6 +23,7 @@ enum TopicModel: String, CaseIterable, Codable, Sendable {
 struct TopicRecommendation: Codable, Identifiable, Hashable, Sendable {
     let video: Video
     let reason: String
+    var discovery: Bool?
     var id: VideoID { video.id }
 }
 
@@ -30,6 +31,7 @@ struct RecommendationTopic: Codable, Identifiable, Sendable {
     var id = UUID()
     var name: String
     var model: TopicModel = .sonnet
+    var steering: String?
     var results: [TopicRecommendation] = []
     var refreshedAt: Date?
     var rankedBy: TopicModel?
@@ -40,7 +42,7 @@ final class TopicRecommendationStore {
     private static let key = "youtube.recommendationTopics.v1"
     private let defaults: UserDefaults
     private(set) var topics: [RecommendationTopic]
-    private var attemptedAutomaticHomeRefresh = false
+    private let talksKey = "discovery.addedTalksTopic.v1"
     private(set) var refreshingHome = false
     private(set) var homeRefreshError: String?
     private(set) var pending: [UUID: UUID] = [:]
@@ -58,6 +60,21 @@ final class TopicRecommendationStore {
                 String(localized: "topics.photography")
             ].map { RecommendationTopic(name: $0) }
         }
+        if !defaults.bool(forKey: talksKey) {
+            let name = String(localized: "discovery.talks")
+            if !topics.contains(where: { $0.name == name }) {
+                topics.insert(RecommendationTopic(name: name, steering: String(localized: "discovery.talks.prompt")), at: 0)
+            }
+            save()
+            defaults.set(true, forKey: talksKey)
+        }
+    }
+
+    func steer(_ text: String, for id: UUID) {
+        guard let index = topics.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        topics[index].steering = trimmed.isEmpty ? nil : String(trimmed.prefix(400))
+        save()
     }
 
     /// Keep the ranking within each topic while avoiding repeated cards across the Home page.
@@ -132,13 +149,6 @@ final class TopicRecommendationStore {
             return failure
         }
         return nil
-    }
-
-    func shouldStartHomeRefresh(hasKey: Bool) -> Bool {
-        guard hasKey, !attemptedAutomaticHomeRefresh, !refreshingHome,
-              !topics.isEmpty, topics.allSatisfy({ $0.results.isEmpty }) else { return false }
-        attemptedAutomaticHomeRefresh = true
-        return true
     }
 
     func refreshHome(load: (RecommendationTopic) async throws -> [TopicRecommendation]) async {

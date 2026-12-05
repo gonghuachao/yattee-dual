@@ -8,7 +8,7 @@
 import Foundation
 
 enum YouTubeTranslatedCaptions {
-    enum Failure: Error { case unavailable, limited, invalidCaption }
+    enum Failure: Error { case unavailable, limited, temporarilyUnavailable, invalidCaption }
 
     private struct PlayerResponse: Decodable {
         struct Captions: Decodable {
@@ -135,6 +135,7 @@ enum YouTubeTranslatedCaptions {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         if http.statusCode == 429 { throw Failure.limited }
+        if [408, 500, 502, 503, 504].contains(http.statusCode) { throw Failure.temporarilyUnavailable }
         guard (200..<300).contains(http.statusCode), data.count <= 12_000_000,
               let string = String(data: data, encoding: .utf8) else { throw Failure.unavailable }
         return string

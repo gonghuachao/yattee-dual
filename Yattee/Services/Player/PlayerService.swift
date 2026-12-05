@@ -26,6 +26,15 @@ protocol PlayerServiceDelegate: AnyObject {
 final class PlayerService {
     // MARK: - Properties
 
+    /// Selecting an official music video requests picture for this opening only.
+    private var explicitMusicVideoID: VideoID?
+    var currentAudioModeEnabled: Bool { prefersAudioOnly(for: state.currentVideo?.id) }
+
+    private func prefersAudioOnly(for id: VideoID?) -> Bool {
+        if let id, id == explicitMusicVideoID { return false }
+        return settingsManager?.audioOnlyModeEnabled == true
+    }
+
     /// The current player backend.
     private(set) var currentBackend: (any PlayerBackend)?
 
@@ -204,6 +213,9 @@ final class PlayerService {
 
     /// Current playback task - cancelled when video is closed or new video is opened.
     private var currentPlayTask: Task<Void, Never>?
+    #if os(iOS)
+    private var recommendationPrefetch: Task<Void, Never>?
+    #endif
 
     /// Video ID that we're currently loading - used to ignore stale time updates from previous video.
     private var loadingVideoID: VideoID?
@@ -301,6 +313,7 @@ final class PlayerService {
     ///   - forceStartTime: When true, startTime is an explicit user request (timed link,
     ///     chapter tap) and is honored even past the completion threshold
     func play(video: Video, stream: Stream? = nil, audioStream: Stream? = nil, startTime: TimeInterval? = nil, forceStartTime: Bool = false, captions: [Caption] = []) async {
+        if video.id != explicitMusicVideoID { explicitMusicVideoID = nil }
         // Downloaded/local files bypass stream selection (they arrive here as
         // ready-made file:// streams), so audio mode is applied at this choke
         // point instead of in selectStreams.
@@ -330,6 +343,10 @@ final class PlayerService {
         // a second time.
         watchHistorySyncService?.beginSessionIfNeeded(video: video)
 
+        #if os(iOS)
+        recommendationPrefetch?.cancel()
+        navigationCoordinator?.youtubeRecommendations.memory.interrupt()
+        #endif
         // This load is the playback from here on
         playbackGeneration += 1
         let generation = playbackGeneration
@@ -450,7 +467,7 @@ final class PlayerService {
                 LoggingService.shared.logPlayer("Loaded \(storyboards.count) storyboards, preferred: \(state.preferredStoryboard?.width ?? 0)x\(state.preferredStoryboard?.height ?? 0)")
 
                 // Select best stream for preferred backend
-                let selection = selectStreamAndBackend(from: streams)
+                let selection = selectStreamAndBackend(from: streams, for: video.id)
 
                 guard let selected = selection.stream else {
                     throw APIError.noStreams
@@ -662,6 +679,29 @@ final class PlayerService {
             try await Task.sleep(for: .milliseconds(250))
             guard generation == playbackGeneration else { return }
             backend.play()
+            #if os(iOS)
+            if video.id == .global(video.id.videoID), let store = navigationCoordinator?.youtubeRecommendations,
+               !store.fromSafari, !store.rows.isEmpty {
+                recommendationPrefetch = Task(priority: .utility) { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    guard let self else { return }
+                    func eligible() -> Bool {
+                        self.playbackGeneration == generation && self.state.playbackState == .playing
+                            && self.navigationCoordinator?.isPlayerExpanded == true
+                            && self.settingsManager?.incognitoModeEnabled == false
+                            && self.connectivityMonitor?.isConstrained != true
+                            && self.connectivityMonitor?.isExpensive != true
+                            && UIApplication.shared.applicationState == .active
+                            && (isLocalFile || self.state.untrackedBufferedTime - self.state.untrackedCurrentTime >= 4)
+                    }
+                    await store.preparePlaybackPage(order: { rows in
+                        guard UserDefaults.standard.object(forKey: "discovery.useInterests") as? Bool != false else { return rows }
+                        let tags = self.dataManager.bookmarks(limit: 40).filter { $0.toVideo().id == .global($0.videoID) }.flatMap(\.tags)
+                        return store.memory.order(rows.map(\.title), tags: tags, useViewing: self.settingsManager?.saveWatchHistory == true).map { rows[$0] }
+                    }, watched: self.dataManager.watchedYouTubeIDs(among:), stillEligible: eligible)
+                }
+            }
+            #endif
 
             // Update Handoff activity for cross-device continuation
             handoffManager?.updateActivity(for: .video(.id(video.id)))
@@ -856,6 +896,9 @@ final class PlayerService {
     ///   - time: The time to seek to in seconds
     ///   - showLoading: If true, show loading state during seek (e.g., for early SponsorBlock skips)
     func seek(to time: TimeInterval, showLoading: Bool = false) async {
+        #if os(iOS)
+        navigationCoordinator?.youtubeRecommendations.memory.interrupt()
+        #endif
         state.isSeeking = true
         bilingualPlayback.follow(time, isPlaying: state.playbackState == .playing, seeking: true)
         await currentBackend?.seek(to: time, showLoading: showLoading)
@@ -1254,7 +1297,8 @@ final class PlayerService {
     ///   - startTime: Optional start time in seconds (used for continue watching)
     ///   - forceStartTime: When true, startTime is an explicit user request (timed link,
     ///     chapter tap) and is honored even past the completion threshold
-    func openVideo(_ video: Video, startTime: TimeInterval? = nil, forceStartTime: Bool = false) {
+    func openVideo(_ video: Video, startTime: TimeInterval? = nil, forceStartTime: Bool = false, showMusicVideo: Bool = false) {
+        explicitMusicVideoID = showMusicVideo ? video.id : nil
         // Live streams have no meaningful resume position - drop any passed one
         // so callers with a stale watch entry cannot seek into the live window.
         let startTime = video.isLive ? nil : startTime
@@ -1476,7 +1520,7 @@ final class PlayerService {
             let newStream: Stream
             let newAudioStream: Stream?
 
-            if state.currentStream?.isAudioOnly == true || settingsManager?.audioOnlyModeEnabled == true,
+            if state.currentStream?.isAudioOnly == true || prefersAudioOnly(for: video.id),
                let refreshedAudio = findMatchingAudioStream(in: streams, preferring: state.currentStream)
             {
                 // Preserve audio-only playback (audio mode or audio-only content);
@@ -1672,7 +1716,11 @@ final class PlayerService {
             } else { toastManager?.showInfo(message) }
         }) { [weak self] in self?.applyCurrentSubtitlePair() }
         guard dualCaptionsReady else { return }
-        if request?.primary != nil, bilingualPlayback.prepared != nil || !bilingualPlayback.failed {
+        if let request, request.secondary.claudeModel != nil, let primary = request.primary {
+            let fallback = primary == request.source ? bilingualPlayback.original : primary
+            mpv.applySubtitlePair(primary: bilingualPlayback.meteredTrackAtPlayhead ?? fallback, secondary: nil,
+                                  embeddedPrimary: nil, tracks: embeddedTracks)
+        } else if request?.primary != nil, bilingualPlayback.prepared != nil || !bilingualPlayback.failed {
             // While the combined track is pending, keep both raw tracks out of mpv.
             mpv.applySubtitlePair(primary: bilingualPlayback.prepared, secondary: nil, embeddedPrimary: nil, tracks: embeddedTracks)
         } else {
@@ -1932,7 +1980,7 @@ final class PlayerService {
     private func applyingAudioModeToLocalStreams(video: Video, stream: Stream, audioStream: Stream?) -> (Stream, Stream?) {
         guard stream.url.isFileURL else { return (stream, audioStream) }
 
-        if settingsManager?.audioOnlyModeEnabled == true {
+        if prefersAudioOnly(for: video.id) {
             guard !stream.isAudioOnly else { return (stream, audioStream) }
             if let audioStream, audioStream.url.isFileURL {
                 // Separate downloaded audio track - play it on its own
@@ -1960,7 +2008,8 @@ final class PlayerService {
     /// Toggles global audio-only ("music") mode. If an online video is playing,
     /// reloads it at the current position (same mechanism as a quality switch).
     func setAudioMode(_ enabled: Bool) async {
-        guard settingsManager?.audioOnlyModeEnabled != enabled else { return }
+        guard currentAudioModeEnabled != enabled else { return }
+        explicitMusicVideoID = nil
         settingsManager?.audioOnlyModeEnabled = enabled
         LoggingService.shared.logPlayer("Audio mode \(enabled ? "enabled" : "disabled")")
 
@@ -1998,7 +2047,7 @@ final class PlayerService {
             await play(video: video, stream: bestAudio, audioStream: nil, startTime: currentTime)
         } else {
             // Re-run normal selection with the mode now off
-            let selection = selectStreamAndBackend(from: availableStreams)
+            let selection = selectStreamAndBackend(from: availableStreams, for: video.id)
             guard let stream = selection.stream else { return }
             // Audio-only content still selects audio - no reload needed
             if stream.isAudioOnly, state.currentStream?.isAudioOnly == true { return }
@@ -2470,15 +2519,15 @@ final class PlayerService {
         )
     }
 
-    private func selectStreamAndBackend(from streams: [Stream]) -> (stream: Stream?, audioStream: Stream?, backend: PlayerBackendType) {
+    private func selectStreamAndBackend(from streams: [Stream], for videoID: VideoID? = nil) -> (stream: Stream?, audioStream: Stream?, backend: PlayerBackendType) {
         // Try preferred backend first
-        if let (stream, audioStream) = selectStreams(for: preferredBackendType, from: streams) {
+        if let (stream, audioStream) = selectStreams(for: preferredBackendType, from: streams, audioOnly: prefersAudioOnly(for: videoID)) {
             return (stream, audioStream, preferredBackendType)
         }
 
         // Fallback to any available backend
         for backendType in backendFactory.availableBackends {
-            if let (stream, audioStream) = selectStreams(for: backendType, from: streams) {
+            if let (stream, audioStream) = selectStreams(for: backendType, from: streams, audioOnly: prefersAudioOnly(for: videoID)) {
                 return (stream, audioStream, backendType)
             }
         }
@@ -2492,7 +2541,7 @@ final class PlayerService {
         return (result.stream, result.audioStream)
     }
 
-    private func selectStreams(for backendType: PlayerBackendType, from streams: [Stream]) -> (video: Stream, audio: Stream?)? {
+    private func selectStreams(for backendType: PlayerBackendType, from streams: [Stream], audioOnly: Bool) -> (video: Stream, audio: Stream?)? {
         let supportedFormats = backendType.supportedFormats
 
         // Get user's original quality preference (before network adjustments)
@@ -2534,7 +2583,7 @@ final class PlayerService {
         let audioStreams = streams.filter { $0.isAudioOnly }
 
         // Audio-only ("music") mode: skip the video track entirely
-        if settingsManager?.audioOnlyModeEnabled == true {
+        if audioOnly {
             if let bestAudio = bestAudioStream(from: audioStreams) {
                 LoggingService.shared.debug("Stream selection: Audio mode enabled, selecting audio-only stream", category: .player)
                 return (bestAudio, nil)
@@ -3122,6 +3171,9 @@ final class PlayerService {
     /// Saves current progress and queues it for iCloud sync without ending playback.
     /// Called when the app enters background so the position reaches other devices.
     func syncWatchProgress() {
+        #if os(iOS)
+        navigationCoordinator?.youtubeRecommendations.memory.flush()
+        #endif
         saveProgressAndSync()
     }
 
@@ -3175,6 +3227,11 @@ final class PlayerService {
     }
 
     private func cleanup() {
+        #if os(iOS)
+        recommendationPrefetch?.cancel()
+        navigationCoordinator?.youtubeRecommendations.memory.interrupt()
+        navigationCoordinator?.youtubeRecommendations.memory.flush()
+        #endif
         // Whatever was playing is gone from here on
         playbackGeneration += 1
 
@@ -3291,6 +3348,14 @@ extension PlayerService: PlayerBackendDelegate {
         // Ignore time updates while loading a new video - these are stale updates from the previous video
         guard loadingVideoID == nil else { return }
 
+        #if os(iOS)
+        if let memory = navigationCoordinator?.youtubeRecommendations.memory {
+            if state.playbackState == .playing, !state.isSeeking, settingsManager?.saveWatchHistory == true,
+               settingsManager?.incognitoModeEnabled == false, let video = state.currentVideo {
+                memory.sample(video: video, time: time, duration: state.duration)
+            } else { memory.interrupt() }
+        }
+        #endif
         state.currentTime = time
         if !state.isSeeking { bilingualPlayback.follow(time, isPlaying: state.playbackState == .playing) }
         delegate?.playerService(self, didUpdateTime: time)

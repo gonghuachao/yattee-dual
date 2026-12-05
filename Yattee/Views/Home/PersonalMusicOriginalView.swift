@@ -4,6 +4,8 @@ import SwiftUI
 
 struct PersonalMusicOriginalView: View {
     let track: PersonalMusicTrack
+    var onOpenMusicVideo: (() -> Void)?
+    @State private var versions: PersonalMusicVersions?
     @Environment(\.appEnvironment) private var app
     @State private var state: StateOfPlayer = .loading
     @State private var isPlaying = false
@@ -23,10 +25,27 @@ struct PersonalMusicOriginalView: View {
                     ProgressView()
                 case .ready:
                     Button {
-                        if player.playbackState == .playing { player.pause() } else { player.play() }
+                        if player.playbackState == .playing {
+                            player.pause()
+                        } else {
+                            app?.playerService.pause()
+                            ownsQueue = true
+                            player.play()
+                        }
                     } label: {
                         if isPlaying { Label("music.personal.pause", systemImage: "pause.fill") }
                         else { Label("music.personal.play", systemImage: "play.fill") }
+                    }
+                    if let versions, let app {
+                        Button {
+                            player.stop()
+                            ownsQueue = false
+                            onOpenMusicVideo?()
+                            versions.open(versions.musicVideoID, in: app)
+                        } label: {
+                            Label("music.version.mv", systemImage: "music.note.tv")
+                        }
+                        .accessibilityIdentifier("music.personal.musicVideo")
                     }
                 case .denied:
                     Text("music.personal.denied")
@@ -43,7 +62,13 @@ struct PersonalMusicOriginalView: View {
             }
         }
         .navigationTitle(Text("music.personal.original"))
-        .task { await playOriginal() }
+        .task {
+            await playOriginal()
+            if state == .ready, UIDevice.current.userInterfaceIdiom == .pad {
+                let result = await PersonalMusicVersionResolver.shared.versions(for: track)
+                if !Task.isCancelled { versions = result }
+            }
+        }
         .onAppear { player.beginGeneratingPlaybackNotifications() }
         .onDisappear {
             if ownsQueue {
@@ -67,15 +92,7 @@ struct PersonalMusicOriginalView: View {
         }
         guard !Task.isCancelled else { return }
         guard access == .authorized else { state = .denied; return }
-        let query = MPMediaQuery.songs()
-        let items = query.items ?? []
-        let libraryID = UInt64(track.id, radix: 16)
-        let item = items.first {
-            $0.persistentID == libraryID && abs($0.playbackDuration - TimeInterval(track.seconds)) < 3
-        } ?? items.first {
-            track.sameRecording(title: $0.title, artist: $0.artist, album: $0.albumTitle, seconds: $0.playbackDuration)
-        }
-        guard let item else { state = .missing; return }
+        guard let item = Self.deviceItem(for: track) else { state = .missing; return }
         app?.playerService.pause()
         state = .loading
         ownsQueue = true
@@ -94,6 +111,17 @@ struct PersonalMusicOriginalView: View {
         } catch {
             guard !Task.isCancelled else { return }
             state = .failed
+        }
+    }
+
+    @MainActor static func deviceItem(for track: PersonalMusicTrack) -> MPMediaItem? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
+        let items = MPMediaQuery.songs().items ?? []
+        let libraryID = UInt64(track.id, radix: 16)
+        return items.first {
+            $0.persistentID == libraryID && abs($0.playbackDuration - TimeInterval(track.seconds)) < 3
+        } ?? items.first {
+            track.sameRecording(title: $0.title, artist: $0.artist, album: $0.albumTitle, seconds: $0.playbackDuration)
         }
     }
 }

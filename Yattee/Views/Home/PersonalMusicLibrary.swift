@@ -1,6 +1,6 @@
 import Foundation
 
-struct PersonalMusicTrack: Codable, Identifiable, Sendable {
+struct PersonalMusicTrack: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
     let artist: String
@@ -19,7 +19,11 @@ struct PersonalMusicTrack: Codable, Identifiable, Sendable {
 
     var video: Video? {
         guard let videoID else { return nil }
-        return Video(id: .global(videoID), title: title, description: nil,
+        return video(withID: videoID)
+    }
+
+    func video(withID videoID: String) -> Video {
+        Video(id: .global(videoID), title: title, description: nil,
                      author: Author(id: "", name: artist, hasRealChannelInfo: false),
                      duration: TimeInterval(seconds), publishedAt: nil, publishedText: nil,
                      viewCount: nil, likeCount: nil, thumbnails: [], isLive: false,

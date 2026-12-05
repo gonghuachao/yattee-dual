@@ -20,11 +20,15 @@ final class BilingualCaptionPlayback {
     private let cache: GoogleCaptionCache
     typealias ReadSource = @Sendable (Caption, URLSession) async throws -> String
     typealias TranslatePaid = @Sendable (ArraySlice<BilingualSubtitleDocument.Cue>, CaptionTranslationModel, URLSession) async throws -> [BilingualSubtitleDocument.Cue]
+    typealias Sleep = @Sendable (TimeInterval) async throws -> Void
+    private let sleep: Sleep
     private let readSource: ReadSource
     private let translatePaid: TranslatePaid
     init(cache: GoogleCaptionCache = .shared,
+         sleep: @escaping Sleep = { try await Task.sleep(for: .seconds($0)) },
          readSource: @escaping ReadSource = { try await BilingualCaptionPlayback.readCaption($0, session: $1) },
          translatePaid: @escaping TranslatePaid = { try await SonnetSubtitleTranslation.translate($0, model: $1, session: $2) }) {
+        self.sleep = sleep
         self.cache = cache
         self.readSource = readSource
         self.translatePaid = translatePaid
@@ -44,6 +48,12 @@ final class BilingualCaptionPlayback {
     @ObservationIgnored private var change: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private var failure: (@MainActor (String) -> Void)?
     @ObservationIgnored private var retryAfter: Date?
+    private(set) var original: Caption?
+    var meteredTrackAtPlayhead: Caption? {
+        guard let previousTime, covered?.contains(previousTime) == true else { return nil }
+        return prepared
+    }
+    var canRetryMetered: Bool { failed && google != nil && selection?.secondary.claudeModel != nil }
     private(set) var failed = false
     private(set) var prepared: Caption?
     private(set) var message: String?
@@ -67,6 +77,8 @@ final class BilingualCaptionPlayback {
         message = nil
         if let prepared { try? FileManager.default.removeItem(at: prepared.url) }
         prepared = nil
+        if let original { try? FileManager.default.removeItem(at: original.url) }
+        original = nil
     }
 
     func rejected(_ url: URL) {
@@ -145,10 +157,19 @@ final class BilingualCaptionPlayback {
     }
 
     func pauseMeteredWork() {
-        guard selection?.secondary.claudeModel != nil, let work else { return }
-        work.cancel()
+        guard selection?.secondary.claudeModel != nil else { return }
+        work?.cancel()
         self.work = nil
         nextPaidRefresh = -.infinity
+        if !failed { message = nil }
+    }
+
+    func retryMetered(isPlaying: Bool) {
+        guard canRetryMetered else { return }
+        failed = false
+        message = nil
+        nextPaidRefresh = -.infinity
+        follow(previousTime ?? 0, isPlaying: isPlaying)
     }
 
     func follow(_ seconds: TimeInterval, isPlaying: Bool = true, seeking: Bool = false) {
@@ -156,16 +177,12 @@ final class BilingualCaptionPlayback {
         let paid = selection.secondary.claudeModel != nil
         if paid, !isPlaying, !seeking { return }
         let jumped = (paid && seeking) || (previousTime.map { abs(seconds - $0) > 5 } ?? false)
+        let wasShowingMetered = meteredTrackAtPlayhead != nil
         previousTime = seconds
         if paid {
-            if jumped {
-                work?.cancel()
-                work = nil
-                nextPaidRefresh = -.infinity
-                retryAfter = nil
-            }
-            guard isPlaying, work == nil, seconds >= nextPaidRefresh,
-                  retryAfter.map({ Date() >= $0 }) ?? true else { return }
+            if jumped { pauseMeteredWork() }
+            if wasShowingMetered != (meteredTrackAtPlayhead != nil) { change() }
+            guard !failed, isPlaying, work == nil, jumped || seconds >= nextPaidRefresh else { return }
         } else {
             if jumped, let covered, covered.contains(seconds), covered.upperBound - seconds > 30 { return }
             if let anchor, !jumped, seconds >= anchor - 2, seconds < anchor + 110 {
@@ -183,23 +200,53 @@ final class BilingualCaptionPlayback {
                 let publish: @Sendable (String, Range<Double>) async throws -> Void = { document, covered in
                     try await self.install(document, coverage: covered, ext: selection.primary == nil ? "vtt" : "ass", for: selection, renderedAs: background, onChange: change)
                 }
-                if paid {
-                    let refresh = try await google.prepareMetered(seconds: seconds, opening: opening, bilingual: selection.primary != nil,
-                                                                  background: background, publish: publish)
-                    try Task.checkCancellation()
-                    nextPaidRefresh = refresh
+                if let model = selection.secondary.claudeModel {
+                    try await prepareMetered(google, selection: selection, model: model, seconds: seconds,
+                                             opening: opening, background: background, publish: publish)
                 } else {
                     try await google.prepare(seconds: seconds, bilingual: selection.primary != nil, background: background, publish: publish)
                 }
             } catch {
-                guard !Task.isCancelled, self.selection == selection else { return }
-                retryAfter = Date().addingTimeInterval(30)
-                let notice = selection.secondary.claudeModel?.unavailable ?? String(localized: "captions.google.unavailable")
+                guard !Task.isCancelled, self.selection == selection,
+                      !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+                if !paid { retryAfter = Date().addingTimeInterval(30) }
+                let notice = selection.secondary.claudeModel?.failureMessage(for: error) ?? String(localized: "captions.google.unavailable")
                 let notify = message != notice
                 failed = true
                 message = notice
                 if notify { failure?(notice) }
                 if self.selection == selection { change() }
+            }
+        }
+    }
+
+    private func prepareMetered(_ window: GoogleCaptionWindow, selection: Selection, model: CaptionTranslationModel,
+                                seconds: Double, opening: Bool, background: BilingualSubtitleBackground,
+                                publish: @Sendable (String, Range<Double>) async throws -> Void) async throws {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                if original == nil, selection.primary == selection.source {
+                    let text = try await window.primaryWebVTT()
+                    try Task.checkCancellation()
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("yt-dual-" + UUID().uuidString + ".vtt")
+                    try text.write(to: url, atomically: true, encoding: .utf8)
+                    original = Caption(label: selection.source.label, languageCode: selection.source.languageCode, url: url)
+                    change?()
+                }
+                let refresh = try await window.prepareMetered(seconds: previousTime ?? seconds, opening: opening,
+                    bilingual: selection.primary != nil, background: background, publish: publish)
+                try Task.checkCancellation()
+                nextPaidRefresh = refresh
+                message = nil
+                return
+            } catch {
+                try Task.checkCancellation()
+                attempt += 1
+                guard let delay = SonnetSubtitleTranslation.retryDelay(for: error, attempt: attempt) else { throw error }
+                message = String(format: String(localized: "captions.claude.retrying"), model.name, attempt)
+                try await sleep(delay)
             }
         }
     }
@@ -225,11 +272,13 @@ final class BilingualCaptionPlayback {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("yt-dual-" + UUID().uuidString).appendingPathExtension(ext)
         try document.write(to: file, atomically: true, encoding: .utf8)
-        failed = false
+        if replacing == nil {
+            failed = false
+            if pair.secondary.claudeModel == nil { message = nil }
+        }
         covered = coverage
         let previous = prepared
         prepared = Caption(label: pair.secondary.label, languageCode: pair.secondary.languageCode, url: file)
-        message = nil
         onChange()
         if let previous { try? FileManager.default.removeItem(at: previous.url) }
     }

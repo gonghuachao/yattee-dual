@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "discovery.angle" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"A different angle"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"换个角度"}}}},
+    "discovery.fromCurrent" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Explore from the playing video"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从正在播放的视频出发"}}}},
+    "discovery.related %@" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Find first-hand accounts and a contrasting perspective connected to %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"围绕《%@》找一手访谈和一个不同观点"}}}},
+    "discovery.talks" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Talks & roundtables"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"演讲与圆桌访谈"}}}},
+    "discovery.talks.prompt" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Find Chinese and English conversations like Round Table and TED. Mix in small conferences, first-hand interviews and conflicting perspectives."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从《圆桌派》、TED 和中英文深度访谈出发，也找小型专业会议、一手采访和不同观点。"}}}},
+    "discovery.undoHide" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Undo hide"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"撤销隐藏"}}}},
+    "discovery.hide" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not interested"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不感兴趣"}}}},
+    "discovery.direction" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Try another angle, e.g. first-hand accounts of failed projects"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"换个角度，例如：找几个亲历失败的项目复盘"}}}},
+    "discovery.useInterests" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Personalize with my activity"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"结合我的兴趣推荐"}}}},
+    "discovery.interestExplanation" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"On refresh, Claude receives a small sample of viewing completion, saved titles and bookmark tags. Each search also explores adjacent fields."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"点击刷新时，Claude 会参考少量实际观看完成度、收藏和下载的标题，以及书签标签，并探索相邻领域。"}}}},
     "youtube.subscribe.account": {
       "localizations": {
         "en": {
@@ -65,6 +75,8 @@
         }
       }
     },
+    "music.version.original": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Original"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"原版"}}}},
+    "music.version.mv": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Official MV"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"官方 MV"}}}},
     "music.personal.original": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Play from Apple Music Library"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 Apple Music 资料库播放"}}}},
     "music.personal.denied": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Music library access is off for Yattee."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Yattee 当前没有访问本机音乐资料库的权限。"}}}},
     "music.personal.missing": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"This recording could not be identified in the music library on this device."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在这台设备的音乐资料库中未找到相同录音。"}}}},
@@ -140,6 +152,17 @@
     "home.youtube.noMore" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No new recommendations appeared. Try again later."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂时没有新的推荐，可以稍后再试。"}}}},
     "home.youtube.moreFailed" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t read your signed-in YouTube Home. Check your connection or reconnect your account."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法读取已登录的 YouTube 首页。请检查网络，或重新连接账号。"}}}},
     "home.youtube.continueSafari" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In your current Safari tab, scroll further down YouTube Home, then share it to Yattee and choose Import. Your selections will stay here."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请回到 Safari 原来的 YouTube 首页，向下滚动，再分享到 Yattee 并选择导入。已选视频会保留。"}}}},
+    "player.library.showControls" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Show playback controls"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"显示播放控件"}}}},
+    "player.library.actions" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Library actions"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "视频操作"}}}},
+    "player.library.download" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Download"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "离线下载"}}}},
+    "player.library.preparing" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Preparing download…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在准备下载…"}}}},
+    "player.library.queued" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Download queued"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "已加入下载队列"}}}},
+    "player.library.downloading" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Downloading…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在下载…"}}}},
+    "player.library.downloading %lld" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Downloading %lld%%"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在下载 %lld%%"}}}},
+    "player.library.resume" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Resume download"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续下载"}}}},
+    "player.library.retry" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Retry download"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试下载"}}}},
+    "player.library.bookmark" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bookmark"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "收藏"}}}},
+    "player.library.bookmarkedTags" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bookmarked · Tags"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "已收藏 · 标签"}}}},
     "library.saveOptions" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Playlist save options"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "保存到播放列表的选项"}}}},
     "library.playQueue" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Play in this order"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "按此顺序播放"}}}},
     "home.youtube.selectVideos" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Select videos"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "选择视频"}}}},
@@ -151,6 +174,10 @@
     "captions.claude.model" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Translation model"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "翻译模型"}}}},
     "captions.claude.haikuEconomy" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Claude Haiku 5.5 (lower cost)"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude Haiku 5.5（省钱）"}}}},
     "captions.claude.loading" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Translating with %@…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 正在翻译…"}}}},
+    "captions.claude.checkKey" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check your Anthropic API key and its permissions in Subtitle Settings, then retry."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请在字幕设置中检查 Anthropic API 密钥及其权限，然后重试。"}}}},
+    "captions.claude.tryModel" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ could not provide these subtitles. Choose another translation model or retry."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 未能提供这段字幕。请选择其他翻译模型或重试。"}}}},
+    "captions.claude.busy" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is busy or rate-limited. Wait a moment, then retry in Captions."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 当前繁忙或已达到请求上限。请稍后在字幕面板中重试。"}}}},
+    "captions.claude.retrying" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is retrying translation (%d of 3)…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 正在重试翻译（第 %d 次，共 3 次）…"}}}},
     "captions.claude.unavailable" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ translation is unavailable. Check the API key, balance and connection."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 翻译暂时不可用，请检查密钥、余额和网络。"}}}},
     "captions.sonnet.toggle" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Translate English captions with Claude Sonnet"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "用 Claude Sonnet 翻译英文字幕"}}}},
     "captions.sonnet.detail" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "When enabled, English captions are sent to Anthropic in batches for playback and bilingual downloads. Usage is billed to your API account."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "开启后，播放或下载双语视频时会分批发送英文字幕给 Anthropic，使用费用计入你的 API 账户。"}}}},

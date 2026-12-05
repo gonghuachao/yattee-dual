@@ -933,8 +933,13 @@ extension QualitySelectorView {
                 }
                 if let message = player.bilingualPlayback.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
+                    if player.bilingualPlayback.canRetryMetered {
+                        Button("common.retry") {
+                            player.bilingualPlayback.retryMetered(isPlaying: player.state.playbackState == .playing)
+                        }
+                    }
                     #if os(iOS)
-                    if let id = player.state.currentVideo?.id.videoID {
+                    if player.secondaryCaption?.claudeModel == nil, let id = player.state.currentVideo?.id.videoID {
                         YouTubeWebPlaybackButton(videoID: id)
                     }
                     #endif

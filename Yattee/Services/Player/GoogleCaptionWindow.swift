@@ -93,6 +93,18 @@ actor GoogleCaptionWindow {
         }
     }
 
+    // Reuse the parsed source even on a disk-cache hit. mpv can read this VTT
+    // while translation catches up, including when the server supplied XML.
+    func primaryWebVTT() async throws -> String {
+        try await load()
+        try Task.checkCancellation()
+        guard let entry else { throw CancellationError() }
+        return YouTubeTimedTranscript(segments: entry.cues.map {
+            TranscriptSegment(text: $0.text, start: Double($0.start) / 100,
+                              duration: Double($0.end - $0.start) / 100, language: "en")
+        }).vtt()
+    }
+
     // A paid refresh makes at most one request. The returned position tells the player
     // when it needs another batch, including long silent gaps and the end of the track.
     func prepareMetered(seconds: Double, opening: Bool, bilingual: Bool, background: BilingualSubtitleBackground,

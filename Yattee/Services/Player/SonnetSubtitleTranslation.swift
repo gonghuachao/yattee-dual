@@ -13,6 +13,20 @@ enum CaptionTranslationModel: String, Codable, CaseIterable, Sendable {
 
     var name: String { self == .sonnet ? "Claude Sonnet 5.5" : "Claude Haiku 5.5" }
     var unavailable: String { String(format: String(localized: "captions.claude.unavailable"), name) }
+    func failureMessage(for error: Error) -> String {
+        switch error {
+        case SonnetSubtitleTranslation.Failure.noKey, SonnetSubtitleTranslation.Failure.http(401, _),
+             SonnetSubtitleTranslation.Failure.http(403, _):
+            return String(localized: "captions.claude.checkKey")
+        case SonnetSubtitleTranslation.Failure.http(404, _), SonnetSubtitleTranslation.Failure.incomplete,
+             is DecodingError:
+            return String(format: String(localized: "captions.claude.tryModel"), name)
+        case let SonnetSubtitleTranslation.Failure.http(status, _) where status == 429 || status == 529:
+            return String(format: String(localized: "captions.claude.busy"), name)
+        default:
+            return unavailable
+        }
+    }
     var trackHost: String { self == .sonnet ? "sonnet" : "haiku" }
 
     func cacheKey(videoID: String, source: Caption, target: String) -> String {
@@ -68,11 +82,42 @@ enum SonnetSubtitleTranslation {
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request, delegate: NoRedirect())
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 250_000 else { throw Failure.unavailable }
+        guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
+        guard http.statusCode == 200 else {
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+            throw Failure.http(http.statusCode, retryAfter: retryAfter)
+        }
+        guard data.count <= 250_000 else { throw Failure.unavailable }
         return try aligned(data, cues: cues)
     }
 
-    enum Failure: Error { case noKey, unavailable, incomplete }
+    enum Failure: Error, Equatable, Sendable {
+        case noKey, unavailable, incomplete
+        case http(Int, retryAfter: TimeInterval?)
+    }
+
+    /// Three playback retries at 2, 4 and 8 seconds. Honor longer server delays.
+    static func retryDelay(for error: Error, attempt: Int) -> TimeInterval? {
+        guard (1...3).contains(attempt) else { return nil }
+        let delay = Double(1 << attempt)
+        switch error {
+        case let Failure.http(status, retryAfter) where [408, 429, 500, 502, 503, 504, 529].contains(status):
+            if let retryAfter, retryAfter > 120 { return nil }
+            return max(delay, retryAfter ?? 0)
+        case YouTubeTranslatedCaptions.Failure.limited, YouTubeTranslatedCaptions.Failure.temporarilyUnavailable:
+            return delay
+        case let network as URLError:
+            switch network.code {
+            case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+                 .dnsLookupFailed, .notConnectedToInternet:
+                return delay
+            default:
+                return nil
+            }
+        default:
+            return nil
+        }
+    }
 
     static func aligned(_ data: Data, cues: ArraySlice<Cue>) throws -> [Cue] {
         let reply = try JSONDecoder().decode(Reply.self, from: data)

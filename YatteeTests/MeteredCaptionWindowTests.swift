@@ -85,6 +85,108 @@ import Testing
         #expect(playback.prepared == nil)
     }
 
+    private actor RetryingTranslation {
+        private var failures: [SonnetSubtitleTranslation.Failure]
+        private let failFrom: Int
+        private var hold: Bool
+        private(set) var starts: [Int] = []
+        private(set) var delays: [TimeInterval] = []
+
+        init(_ failures: [SonnetSubtitleTranslation.Failure], failFrom: Int = 0, hold: Bool = false) {
+            self.failures = failures
+            self.failFrom = failFrom
+            self.hold = hold
+        }
+        func translate(_ cues: ArraySlice<Cue>) throws -> [Cue] {
+            let start = cues.first!.start
+            starts.append(start)
+            if start >= failFrom, !failures.isEmpty { throw failures.removeFirst() }
+            return cues.map { Cue(start: $0.start, end: $0.end, text: "中文 " + $0.text) }
+        }
+        func sleep(_ seconds: TimeInterval) async throws {
+            delays.append(seconds)
+            while hold { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        func release() { hold = false }
+    }
+
+    private static let bilingualPair = BilingualCaptionPlayback.Selection(videoID: "lecture", primary: source,
+        secondary: .claudeTranslation(target: "zh-Hans", model: .haiku), source: source, hasGoogleFallback: false)
+
+    @Test func retriesOnlyTemporaryNetworkAndServiceFailures() {
+        let retry = SonnetSubtitleTranslation.retryDelay(for:attempt:)
+        #expect(retry(URLError(.timedOut), 1) == 2)
+        #expect(retry(URLError(.networkConnectionLost), 2) == 4)
+        #expect(retry(URLError(.cancelled), 1) == nil)
+        #expect(retry(URLError(.serverCertificateUntrusted), 1) == nil)
+        #expect(retry(SonnetSubtitleTranslation.Failure.incomplete, 1) == nil)
+        #expect(retry(SonnetSubtitleTranslation.Failure.http(400, retryAfter: nil), 1) == nil)
+        #expect(retry(SonnetSubtitleTranslation.Failure.http(503, retryAfter: 20), 3) == 20)
+        #expect(retry(SonnetSubtitleTranslation.Failure.http(503, retryAfter: nil), 4) == nil)
+    }
+
+    @Test @MainActor func transientRetryKeepsOriginalAndTranslatedCuesWithoutToast() async throws {
+        let requests = RetryingTranslation([.http(429, retryAfter: 6)], failFrom: 2000, hold: true)
+        let playback = BilingualCaptionPlayback(sleep: { try await requests.sleep($0) }, readSource: { _, _ in Self.vtt },
+            translatePaid: { cues, _, _ in try await requests.translate(cues) })
+        defer { playback.reset() }
+        playback.update(Self.bilingualPair, cacheAllowed: false, onFailure: { Issue.record("\($0)") }, onChange: {})
+        try await until { playback.prepared != nil && playback.message == nil }
+        let first = playback.prepared
+        for second in 1...12 { playback.follow(Double(second)) }
+        try await until { await requests.delays == [6] }
+        #expect(playback.message != nil && !playback.failed && playback.meteredTrackAtPlayhead == first)
+        let original = try #require(playback.original?.url)
+        let english = try String(contentsOf: original, encoding: .utf8)
+        #expect(english.contains("Sentence 119."))
+        for second in 13...20 { playback.follow(Double(second)) }
+        #expect(playback.prepared == first && playback.meteredTrackAtPlayhead == nil)
+        #expect(playback.original?.url == original)
+        await requests.release()
+        try await until { playback.meteredTrackAtPlayhead != nil && playback.message == nil }
+        #expect(await requests.starts == [0, 2000, 2000])
+        let url = try #require(playback.meteredTrackAtPlayhead?.url)
+        let document = try String(contentsOf: url, encoding: .utf8)
+        #expect(document.contains("中文 Sentence 4.") && document.contains("Sentence 4."))
+    }
+
+    @Test @MainActor func terminalFailuresNotifyOnceUntilExplicitRetry() async throws {
+        for (failures, delays) in [([SonnetSubtitleTranslation.Failure.http(401, retryAfter: nil)], [TimeInterval]()),
+                                    (Array(repeating: .http(529, retryAfter: nil), count: 4), [2, 4, 8])] {
+            let requests = RetryingTranslation(failures)
+            let playback = BilingualCaptionPlayback(sleep: { try await requests.sleep($0) }, readSource: { _, _ in Self.vtt },
+                translatePaid: { cues, _, _ in try await requests.translate(cues) })
+            defer { playback.reset() }
+            var notices: [String] = []
+            playback.update(Self.bilingualPair, cacheAllowed: false, onFailure: { notices.append($0) }, onChange: {})
+            try await until { playback.failed }
+            playback.follow(10, seeking: true)
+            playback.follow(11)
+            #expect(notices.count == 1 && playback.canRetryMetered && playback.original != nil)
+            #expect(await requests.starts.count == failures.count)
+            #expect(await requests.delays == delays)
+            playback.retryMetered(isPlaying: true)
+            try await until { playback.prepared != nil && playback.message == nil }
+            #expect(notices.count == 1 && !playback.canRetryMetered)
+            #expect(await requests.starts.count == failures.count + 1)
+        }
+    }
+
+    @Test @MainActor func seekCancelsBackoffWithoutPublishingStaleErrorsOrCues() async throws {
+        let requests = RetryingTranslation([.http(503, retryAfter: nil)], hold: true)
+        let playback = BilingualCaptionPlayback(sleep: { try await requests.sleep($0) }, readSource: { _, _ in Self.vtt },
+            translatePaid: { cues, _, _ in try await requests.translate(cues) })
+        defer { playback.reset() }
+        playback.update(Self.bilingualPair, cacheAllowed: false, onFailure: { Issue.record("\($0)") }, onChange: {})
+        try await until { await requests.delays == [2] }
+        playback.follow(300, isPlaying: false, seeking: true)
+        #expect(playback.message == nil && playback.prepared == nil)
+        playback.follow(300)
+        try await until { playback.meteredTrackAtPlayhead != nil && playback.message == nil }
+        await requests.release()
+        #expect(await requests.starts == [0, 30000])
+    }
+
     @Test func reopeningAndDownloadingReuseOnlyMatchingModelRows() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

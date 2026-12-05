@@ -34,12 +34,12 @@ final class YouTubeHomeFeed {
         case added([YouTubeRecommendation]), duplicates, timedOut, unavailable
     }
 
-    func nextPage(excluding ids: Set<String>, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    func nextPage(excluding ids: Set<String>, continueLoading: () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         if web.url == nil { openHome() }
-        return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false, watched: watched)
+        return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false, continueLoading: continueLoading, watched: watched)
     }
 
-    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool, continueLoading: () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         guard let reader = Self.reader else { return .unavailable }
         var seen = ids
         var rows: [YouTubeRecommendation] = []
@@ -48,7 +48,7 @@ final class YouTubeHomeFeed {
         var pending = false
         let timeout = ContinuousClock.now.advanced(by: .seconds(interactive ? 600 : 45))
         var idleDeadline = timeout
-        while !Task.isCancelled, ContinuousClock.now < timeout {
+        while !Task.isCancelled, continueLoading(), ContinuousClock.now < timeout {
             let value = try? await web.callAsyncJavaScript(
                 "return " + reader, arguments: ["excludedIDs": Array(seen), "pageSize": limit - rows.count,
                                                 "scrollForward": !interactive],

@@ -27,6 +27,7 @@ private struct ControlsThemeModifier: ViewModifier {
 
 struct PlayerControlsView: View {
     @Environment(\.appEnvironment) private var appEnvironment
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Bindable var playerState: PlayerState
     let onPlayPause: () -> Void
     let onSeek: (TimeInterval) async -> Void
@@ -122,6 +123,7 @@ struct PlayerControlsView: View {
     @State private var showingVideoTrackSheet = false
     @State private var showingAudioTrackSheet = false
     @State private var showingChaptersSheet = false
+    @State private var showingLibraryActions = false
 
     private var showPlayerAreaDebug: Bool {
         appEnvironment?.settingsManager.showPlayerAreaDebug ?? false
@@ -219,6 +221,10 @@ struct PlayerControlsView: View {
                 cancelHideTimer()
             }
         }
+        .onChange(of: voiceOverEnabled) {
+            if voiceOverEnabled { cancelHideTimer() }
+            else if shouldShowControls { startHideTimer() }
+        }
         .onChange(of: isPanelVisible) { oldValue, newValue in
             // Corner layout: any panel toggle resizes the controls area —
             // keep the controls hidden while that transition plays
@@ -311,11 +317,21 @@ struct PlayerControlsView: View {
                         .allowsHitTesting(playerState.playbackState != .ended && !playerState.isFailed)
                 }
 
+                if voiceOverEnabled, !shouldShowControls, !playerState.isFailed,
+                   !playerState.retryState.exhausted, playerState.playbackState != .ended {
+                    Color.clear
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("player.library.showControls"))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { toggleControlsVisibility() }
+                }
+
                 // Controls overlay
                 controlsOverlay
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .opacity(shouldShowControls ? 1 : 0)
                     .allowsHitTesting(shouldShowControls)
+                    .accessibilityHidden(!shouldShowControls)
                     .modifier(ControlsThemeModifier(theme: activeLayout.globalSettings.theme))
 
                 // Gesture feedback overlays
@@ -486,7 +502,7 @@ struct PlayerControlsView: View {
             panscanValue: panscanValue,
             isPanscanAllowed: isPanscanAllowed,
             isAutoPlayNextEnabled: appEnvironment?.settingsManager.queueAutoPlayNext ?? true,
-            isAudioModeEnabled: appEnvironment?.settingsManager.audioOnlyModeEnabled ?? false,
+            isAudioModeEnabled: appEnvironment?.playerService.currentAudioModeEnabled ?? false,
             yatteeServerURL: appEnvironment?.instancesManager.yatteeServerInstances.first { $0.isEnabled }?.url,
             deArrowBrandingProvider: appEnvironment?.deArrowBrandingProvider,
             onClose: onClose,
@@ -506,7 +522,7 @@ struct PlayerControlsView: View {
             },
             onToggleAudioMode: { [weak appEnvironment] in
                 guard let appEnvironment else { return }
-                let enabled = !appEnvironment.settingsManager.audioOnlyModeEnabled
+                let enabled = !appEnvironment.playerService.currentAudioModeEnabled
                 Task { await appEnvironment.playerService.setAudioMode(enabled) }
             },
             onShowSettings: onShowSettings,
@@ -679,7 +695,7 @@ struct PlayerControlsView: View {
             ZStack {
                 // Top bar - aligned to screen top (stays fixed regardless of video area)
                 VStack {
-                    topBar
+                    topBar(compact: min(geometry.size.height, effectiveVideoHeight) < 270)
                         .padding(.top, barTopPadding + topBarOffset)
                         // The leading top corner is cleared by the corner
                         // adaptation offset below
@@ -858,34 +874,64 @@ struct PlayerControlsView: View {
 
     // MARK: - Top Bar
 
-    private var topBar: some View {
-        HStack(spacing: 4) {
-            ControlsSectionRenderer(
-                section: activeLayout.topSection,
-                actions: controlsActions,
-                globalSettings: activeLayout.globalSettings,
-                controlsVisible: shouldShowControls
-            )
-            if isIPad, !playerState.isControlsLocked, let video = playerState.currentVideo,
-               let data = appEnvironment?.dataManager {
-                let saved = data.isBookmarked(videoID: video.id.videoID)
-                Button {
-                    if saved {
-                        data.removeBookmark(for: video.id.videoID)
-                    } else {
-                        data.addBookmark(for: video)
+    private func topBar(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                ControlsSectionRenderer(
+                    section: activeLayout.topSection,
+                    actions: controlsActions,
+                    globalSettings: activeLayout.globalSettings,
+                    controlsVisible: shouldShowControls
+                )
+                if compact, isIPad, !playerState.isControlsLocked, let video = currentVideo, let appEnvironment {
+                    Button {
+                        cancelHideTimer()
+                        showingLibraryActions = true
+                    } label: {
+                        Image(systemName: "tray.full").frame(width: 44, height: 44)
                     }
-                    resetHideTimer()
-                } label: {
-                    Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                        .frame(width: 44, height: 44)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .accessibilityLabel(Text("player.library.actions"))
+                    .popover(isPresented: $showingLibraryActions) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            libraryActions(for: video, in: appEnvironment)
+                        }
+                        .padding()
+                        .presentationCompactAdaptation(.popover)
+                    }
+                    .onChange(of: showingLibraryActions) {
+                        if !showingLibraryActions { resetHideTimer() }
+                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(saved ? Color.yellow : .white)
-                .accessibilityLabel(saved ? String(localized: "video.context.removeFromBookmarks") : String(localized: "video.context.addToBookmarks"))
-                .accessibilityIdentifier("player.bookmark")
+            }
+            if !compact, isIPad, !playerState.isControlsLocked, let video = currentVideo, let appEnvironment {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        libraryActions(for: video, in: appEnvironment)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(.white)
+                    .foregroundStyle(.white)
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func libraryActions(for video: Video, in app: AppEnvironment) -> some View {
+        PlayerLibraryActions(video: video, app: app, didInteract: {
+            if !showingLibraryActions { resetHideTimer() }
+        }, presentingSheet: { presented in
+            if presented { cancelHideTimer() }
+            else if !showingLibraryActions { resetHideTimer() }
+        })
+        .id(video.id)
+        .controlSize(.large)
+        .font(.subheadline.weight(.semibold))
     }
 
     // MARK: - Center Controls
@@ -1261,6 +1307,7 @@ struct PlayerControlsView: View {
 
     private func startHideTimer() {
         cancelHideTimer()
+        guard !voiceOverEnabled else { return }
         hideTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { _ in
             Task { @MainActor in
                 if playerState.playbackState == .playing {

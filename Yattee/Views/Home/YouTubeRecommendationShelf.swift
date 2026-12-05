@@ -39,6 +39,9 @@ final class YouTubeRecommendationStore {
     private static let remainderKey = "personalYouTubeHomeSafariRemainder"
     private static let safariKey = "personalYouTubeHomeFromSafari"
     private static let pendingSafariKey = "personalYouTubeHomeSafariPagePlacement"
+    let memory: DiscoveryMemory
+    private(set) var pendingPlaybackPage: [YouTubeRecommendation] = []
+    private var playbackFeed: YouTubeHomeFeed?
     private let defaults: UserDefaults
     private(set) var fromSafari: Bool
     private(set) var revision = 0
@@ -54,6 +57,7 @@ final class YouTubeRecommendationStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        memory = DiscoveryMemory(defaults: defaults)
         fromSafari = defaults.bool(forKey: Self.safariKey)
         safariRemainder = YouTubeRecommendation.decode(defaults.data(forKey: Self.remainderKey) ?? Data())
         rows = YouTubeRecommendation.decode(defaults.data(forKey: Self.key) ?? Data(), maxBytes: 1_500_000)
@@ -85,6 +89,8 @@ final class YouTubeRecommendationStore {
             }
             imported = unseen + imported.filter { previous.contains($0.id) }
         }
+        pendingPlaybackPage = []
+        playbackFeed = nil
         self.feed = feed
         awaitingSafariPage = false
         lastAppendCount = nil
@@ -113,6 +119,29 @@ final class YouTubeRecommendationStore {
             return true
         }
         return replace(with: data, feed: feed)
+    }
+
+    func preparePlaybackPage(order: ([YouTubeRecommendation]) -> [YouTubeRecommendation], watched: (Set<String>) -> Set<String>, stillEligible: () -> Bool) async {
+        guard !rows.isEmpty, !fromSafari, pendingPlaybackPage.isEmpty, stillEligible() else { return }
+        let startRevision = revision
+        let source = YouTubeHomeFeed()
+        let excluded = Set(rows.map(\.id)).union(memory.suppressed())
+        let result = await source.nextPage(excluding: excluded, continueLoading: stillEligible, watched: watched)
+        guard !Task.isCancelled, stillEligible(), startRevision == revision,
+              !fromSafari, case let .added(newRows) = result else { return }
+        playbackFeed = source
+        pendingPlaybackPage = order(newRows)
+    }
+
+    func revealPlaybackPage() {
+        if let playbackFeed, !pendingPlaybackPage.isEmpty {
+            let next = pendingPlaybackPage
+            self.playbackFeed = nil
+            pendingPlaybackPage = []
+            useFreshPage(next, feed: playbackFeed)
+        } else if fromSafari, !safariRemainder.isEmpty {
+            requestSafariPage(prepend: true)
+        }
     }
 
     func useFreshPage(_ candidates: [YouTubeRecommendation], feed: YouTubeHomeFeed) {
@@ -165,6 +194,8 @@ final class YouTubeRecommendationStore {
     }
 
     func clear() {
+        playbackFeed = nil
+        pendingPlaybackPage = []
         revision += 1
         fromSafari = false
         awaitingSafariPage = false
@@ -183,6 +214,8 @@ struct YouTubeRecommendationShelf: View {
     @Environment(\.appEnvironment) private var environment
     @Environment(\.scenePhase) private var phase
     @AppStorage("openPersonalYouTubeHomeOnLaunch") private var refreshOnOpen = true
+    @State private var omitted = Set<String>()
+    @State private var lastHidden: String?
     @State private var selecting = false
     @State private var pageRequest: UUID?
     @State private var pageMessage: LocalizedStringKey?
@@ -200,7 +233,7 @@ struct YouTubeRecommendationShelf: View {
         if let environment, !environment.settingsManager.incognitoModeEnabled {
             let navigation = environment.navigationCoordinator
             let store = navigation.youtubeRecommendations
-            let rows = store.rows
+            let rows = store.rows.filter { !omitted.contains($0.id) }
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("home.youtube.recommendations").font(.headline)
@@ -249,7 +282,14 @@ struct YouTubeRecommendationShelf: View {
                         .accessibilityLabel(Text("home.youtube.recommendations"))
                     }
                 }
-                if rows.isEmpty {
+                if let lastHidden {
+                    Button("discovery.undoHide") {
+                        store.memory.setHidden(lastHidden, false)
+                        omitted.remove(lastHidden)
+                        self.lastHidden = nil
+                    }
+                }
+                if store.rows.isEmpty {
                     Button(String(localized: "home.youtube.openSafari")) {
                         openSafari()
                     }.buttonStyle(.borderedProminent)
@@ -287,6 +327,21 @@ struct YouTubeRecommendationShelf: View {
                                         .padding(.trailing, selecting ? 0 : 42)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
+                            .onScrollVisibilityChange(threshold: 0.6) { visible in
+                                if visible, !selecting, !editingList, !accountPage, !navigation.isPlayerExpanded,
+                                   phase == .active, !environment.settingsManager.incognitoModeEnabled {
+                                    store.memory.glimpse(row.id)
+                                }
+                            }
+                            .contextMenu {
+                                if !selecting {
+                                    Button("discovery.hide", systemImage: "eye.slash") {
+                                        store.memory.setHidden(row.id, true)
+                                        lastHidden = row.id
+                                        omitted.insert(row.id)
+                                    }
+                                }
+                            }
                             .accessibilityLabel(Text(verbatim: row.title))
                             .accessibilityValue(Text(verbatim: row.video.cardMetadata ?? ""))
                             .overlay(alignment: .bottomTrailing) {
@@ -295,7 +350,7 @@ struct YouTubeRecommendationShelf: View {
                         }
                     }
                 }
-                if !rows.isEmpty {
+                if !store.rows.isEmpty {
                     Button {
                         pageMessage = nil
                         if store.fromSafari {
@@ -332,7 +387,7 @@ struct YouTubeRecommendationShelf: View {
                 let revision = navigation.youtubeRecommendations.revision
                 let feed = YouTubeHomeFeed()
                 if !store.rows.isEmpty {
-                    let more = await feed.nextPage(excluding: Set(store.rows.map(\.id)), watched: environment.dataManager.watchedYouTubeIDs(among:))
+                    let more = await feed.nextPage(excluding: Set(store.rows.map(\.id)).union(store.memory.suppressed()), watched: environment.dataManager.watchedYouTubeIDs(among:))
                     guard !Task.isCancelled, revision == store.revision, !environment.settingsManager.incognitoModeEnabled else { return }
                     refreshFailed = false
                     switch more {
@@ -353,7 +408,7 @@ struct YouTubeRecommendationShelf: View {
             .task(id: pageRequest) {
                 guard let request = pageRequest else { return }
                 let revision = store.revision
-                let more = await store.continuationFeed().nextPage(excluding: Set(store.rows.map(\.id)), watched: environment.dataManager.watchedYouTubeIDs(among:))
+                let more = await store.continuationFeed().nextPage(excluding: Set(store.rows.map(\.id)).union(store.memory.suppressed()), watched: environment.dataManager.watchedYouTubeIDs(among:))
                 guard !Task.isCancelled, pageRequest == request else { return }
                 pageRequest = nil
                 guard store.revision == revision, !environment.settingsManager.incognitoModeEnabled else { return }
@@ -364,7 +419,21 @@ struct YouTubeRecommendationShelf: View {
                 case .unavailable: pageMessage = "home.youtube.moreFailed"
                 }
             }
+            .onAppear {
+                if !selecting {
+                    if !store.pendingPlaybackPage.isEmpty { store.revealPlaybackPage() }
+                    applyFilters(store, app: environment)
+                }
+            }
+            .onDisappear { store.memory.flush() }
+            .onChange(of: phase) { if phase != .active { store.memory.flush() } }
+            .onChange(of: navigation.isPlayerExpanded) { _, expanded in
+                guard !expanded, !selecting, !editingList else { return }
+                store.revealPlaybackPage()
+                applyFilters(store, app: environment)
+            }
             .onChange(of: store.revision) {
+                if !selecting { applyFilters(store, app: environment) }
                 if let count = store.lastAppendCount {
                     pageMessage = count == 0 ? "home.youtube.noMore" : "home.youtube.added \(count)"
                 } else if selecting {
@@ -372,11 +441,11 @@ struct YouTubeRecommendationShelf: View {
                 }
             }
             .sheet(isPresented: $editingList, onDismiss: {
-                endSelection(in: store)
+                if pendingQueue != nil { endSelection(in: store) }
                 pendingQueue?.start(in: environment)
                 pendingQueue = nil
             }) {
-                RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video)) { pendingQueue = $0 }
+                RecommendationPlaylistEditor(app: environment, videos: picked.map(\.video), onSave: { endSelection(in: store) }) { pendingQueue = $0 }
             }
             .sheet(isPresented: $accountPage, onDismiss: {
                 if importAfterDismiss {
@@ -397,6 +466,10 @@ struct YouTubeRecommendationShelf: View {
             }
         }
     }
+    private func applyFilters(_ store: YouTubeRecommendationStore, app: AppEnvironment) {
+        omitted = store.memory.suppressed().union(app.dataManager.watchedYouTubeIDs(among: Set(store.rows.map(\.id))))
+    }
+
     private func endSelection(in store: YouTubeRecommendationStore) {
         pageRequest = nil
         store.awaitingSafariPage = false

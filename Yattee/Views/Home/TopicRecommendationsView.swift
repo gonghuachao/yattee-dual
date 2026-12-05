@@ -80,6 +80,12 @@ struct TopicRecommendationsView: View {
     let id: UUID
     let app: AppEnvironment
     @State private var renaming = false
+    @State private var direction = ""
+    @State private var choosing = false
+    @State private var picked = [Video]()
+    @State private var arranging = false
+    @State private var pendingQueue: RecommendationQueue?
+    @AppStorage("discovery.useInterests") private var useInterests = true
     @Environment(\.locale) private var locale
     @Environment(\.miniPlayerBottomClearance) private var playerClearance
 
@@ -91,6 +97,16 @@ struct TopicRecommendationsView: View {
     var body: some View {
         if let topic = store.topics.first(where: { $0.id == id }) {
             List {
+                Section {
+                    TextField("discovery.direction", text: $direction, axis: .vertical)
+                        .lineLimit(1...3)
+                    if let current = app.playerService.state.currentVideo, current.id == .global(current.id.videoID) {
+                        Button("discovery.fromCurrent", systemImage: "sparkle.magnifyingglass") {
+                            direction = String(localized: "discovery.related \(current.title)")
+                        }
+                    }
+                    Toggle("discovery.useInterests", isOn: $useInterests)
+                } footer: { Text("discovery.interestExplanation") }
                 Section {
                     Picker("topics.model", selection: Binding(get: { topic.model }, set: { store.setModel($0, for: id) })) {
                         ForEach(TopicModel.allCases, id: \.self) { model in Text(verbatim: model.rawValue).tag(model) }
@@ -104,7 +120,7 @@ struct TopicRecommendationsView: View {
                             if store.pending[id] != nil { Spacer(); ProgressView() }
                         }
                     }
-                    .disabled(store.pending[id] != nil)
+                    .disabled(store.pending[id] != nil || choosing)
                     .accessibilityIdentifier("topic.refresh")
                 } footer: {
                     Text("topics.source \(instance.displayName)")
@@ -114,6 +130,16 @@ struct TopicRecommendationsView: View {
                 }
                 if !topic.results.isEmpty {
                     Section {
+                        HStack {
+                            Button(choosing ? String(localized: "common.cancel") : String(localized: "home.youtube.selectVideos")) {
+                                choosing.toggle()
+                                picked = []
+                            }
+                            Spacer()
+                            if choosing {
+                                Button("library.arrange") { arranging = true }.disabled(picked.isEmpty)
+                            }
+                        }
                         ForEach(topic.results) { result in
                             row(result)
                         }
@@ -128,10 +154,23 @@ struct TopicRecommendationsView: View {
             }
             .safeAreaPadding(.bottom, playerClearance)
             .navigationTitle(topic.name)
+            .onChange(of: topic.id, initial: true) { direction = topic.steering ?? "" }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { renaming = true } label: { Label("topics.rename", systemImage: "pencil") }
                         .accessibilityIdentifier("topic.rename")
+                }
+            }
+            .sheet(isPresented: $arranging, onDismiss: {
+                if let pendingQueue {
+                    choosing = false
+                    picked = []
+                    self.pendingQueue = nil
+                    pendingQueue.start(in: app)
+                }
+            }) {
+                RecommendationPlaylistEditor(app: app, videos: picked, onSave: { choosing = false; picked = [] }) {
+                    pendingQueue = $0
                 }
             }
             .sheet(isPresented: $renaming) {
@@ -142,10 +181,18 @@ struct TopicRecommendationsView: View {
 
     private func row(_ result: TopicRecommendation) -> some View {
         Button {
-            app.instancesManager.prepareTopicPlayback(for: result.video)
-            app.playerService.openVideo(result.video)
+            if choosing {
+                if let index = picked.firstIndex(where: { $0.id == result.video.id }) { picked.remove(at: index) }
+                else { picked.append(result.video) }
+            } else {
+                app.instancesManager.prepareTopicPlayback(for: result.video)
+                app.playerService.openVideo(result.video)
+            }
         } label: {
             HStack(spacing: 12) {
+                if choosing {
+                    Image(systemName: picked.contains(where: { $0.id == result.video.id }) ? "checkmark.circle.fill" : "circle")
+                }
                 if let url = result.video.reliableThumbnailURL {
                     AsyncImage(url: url) { image in image.resizable().scaledToFill() }
                         placeholder: { Color.secondary.opacity(0.1) }
@@ -159,6 +206,7 @@ struct TopicRecommendationsView: View {
                     if !result.video.author.name.isEmpty {
                         Text(verbatim: result.video.author.name).font(.caption).foregroundStyle(.secondary)
                     }
+                    if result.discovery == true { Label("discovery.angle", systemImage: "safari").font(.caption).foregroundStyle(.secondary) }
                     Text(verbatim: result.reason).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -181,6 +229,7 @@ struct TopicRecommendationsView: View {
     }
 
     private func refresh() async {
+        store.steer(direction, for: id)
         await store.refresh(id, in: app, language: locale.identifier)
     }
 }
@@ -199,9 +248,48 @@ extension TopicRecommendationStore {
 
     private static func load(_ topic: RecommendationTopic, in app: AppEnvironment, language: String) async throws -> [TopicRecommendation] {
         let source = app.instancesManager.instance(for: .global(provider: ContentSource.youtubeProvider)) ?? TopicRecommendations.publicInstance
-        return try await TopicRecommendations.load(topic: topic, language: language, search: { query in
-            try await app.contentService.search(query: query, instance: source).videos
-        }, ask: TopicRecommendations.ask)
+        guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
+        let memory = app.navigationCoordinator.youtubeRecommendations.memory
+        let useInterests = UserDefaults.standard.object(forKey: "discovery.useInterests") as? Bool ?? true
+        let interests = useInterests ? discoveryInterests(app, memory: memory) : []
+        return try await TopicRecommendations.load(topic: topic, language: language, interests: interests,
+            excluded: memory.suppressed(), enrich: { video in
+                guard !app.settingsManager.incognitoModeEnabled else { return nil }
+                return try? await app.contentService.video(id: video.id.videoID, instance: source).description
+            }, search: { query in
+            guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
+            let results = try await app.contentService.search(query: query, instance: source).videos
+            let watched = app.dataManager.watchedYouTubeIDs(among: Set(results.map { $0.id.videoID }))
+            return results.filter { !watched.contains($0.id.videoID) }
+        }, ask: { stage, model, input in
+            guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
+            return try await TopicRecommendations.ask(stage, model: model, input: input)
+        })
+    }
+    /// A bounded sample of affirmative choices. Notes, account IDs and viewing timelines stay local.
+    private static func discoveryInterests(_ app: AppEnvironment, memory: DiscoveryMemory) -> [String] {
+        var hints = [String]()
+        if app.settingsManager.saveWatchHistory {
+            let recent = memory.viewing.sorted { $0.updated > $1.updated }
+            for v in recent.filter({ ($0.seconds >= 30 && $0.fraction >= 0.5) || $0.seconds >= 600 }).prefix(8) {
+                hints.append("Viewed \(Int(v.fraction * 100))% (\(v.seconds / 60) min): \(v.title.prefix(100)) — \(v.channel.prefix(60))")
+            }
+        }
+        let bookmarks = app.dataManager.bookmarks(limit: 60).filter { $0.toVideo().id == .global($0.videoID) }
+        for item in bookmarks.sorted(by: { ($0.tagsModifiedAt ?? $0.createdAt) > ($1.tagsModifiedAt ?? $1.createdAt) }).prefix(8) {
+            let tags = item.tags.prefix(4).map { String($0.prefix(28)) }.joined(separator: ", ")
+            hints.append("Bookmarked: \(item.title.prefix(100)) \(tags.isEmpty ? "" : "Tags: " + tags)")
+        }
+        for item in (app.downloadManager.activeDownloads + app.downloadManager.completedDownloads)
+            .filter({ $0.videoID == .global($0.videoID.videoID) }).prefix(5) {
+            hints.append("Selected for offline: \(item.title.prefix(100))")
+        }
+        if let later = app.dataManager.playlist(forID: DataManager.watchLaterID) {
+            for item in later.sortedItems.reversed().filter({ $0.toVideo().id == .global($0.videoID) }).prefix(5) {
+                hints.append("Saved for later: \(item.title.prefix(100))")
+            }
+        }
+        return hints
     }
 }
 #endif
