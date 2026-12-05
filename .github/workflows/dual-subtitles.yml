@@ -226,7 +226,13 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
           xcrun simctl bootstatus "$device" -b
-          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/SignedInHomeRefreshTests/safariRefreshMovesOnlyUnseenCardsToTheFront -only-testing:YatteeTests/SignedInHomeRefreshTests/repeatedHomeCanReadBeyondExistingAndWatchedVideos -only-testing:YatteeTests/SignedInHomeRefreshTests/directHomeCardHasASourceWithoutAccountSetup -only-testing:YatteeTests/PersonalMusicLibraryTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/MeteredCaptionWindowTests -only-testing:YatteeTests/SignedInHomeRefreshTests/importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable -resultBundlePath "$RUNNER_TEMP/native-captions.xcresult" -quiet
+          touch YatteeTests/RunWeakNetwork.txt
+          python3 scripts/weak-network-playback.py 2>"$RUNNER_TEMP/weak-network.log" &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          xcodebuild test -scheme Yattee -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -jobs 4 -only-testing:YatteeTests/WeakNetworkPlaybackTests -only-testing:YatteeTests/SignedInHomeRefreshTests/safariRefreshMovesOnlyUnseenCardsToTheFront -only-testing:YatteeTests/SignedInHomeRefreshTests/repeatedHomeCanReadBeyondExistingAndWatchedVideos -only-testing:YatteeTests/SignedInHomeRefreshTests/directHomeCardHasASourceWithoutAccountSetup -only-testing:YatteeTests/PersonalMusicLibraryTests -only-testing:YatteeTests/OfflineCaptionFallbackTests -only-testing:YatteeTests/MeteredCaptionWindowTests -only-testing:YatteeTests/SignedInHomeRefreshTests/importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable -resultBundlePath "$RUNNER_TEMP/native-captions.xcresult" -quiet
+          grep -Eq 'GET /api/v1/videos/slowNetwork.* 503 ' "$RUNNER_TEMP/weak-network.log"
+          grep -Eq 'GET /clip.mp4 HTTP/[^ ]+" 20[06] ' "$RUNNER_TEMP/weak-network.log"
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/native-captions.xcresult" | jq -e '.passedTests >= 4 and .failedTests == 0'
 
       - name: Verify signed-in Home and offline downloads in the iPad simulator

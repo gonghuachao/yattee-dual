@@ -208,9 +208,8 @@ final class PlayerService {
     /// Video ID that we're currently loading - used to ignore stale time updates from previous video.
     private var loadingVideoID: VideoID?
 
-    /// Counter for stream refresh attempts to prevent infinite refresh loops.
-    private var streamRefreshAttempts = 0
-    private let maxStreamRefreshAttempts = 2
+    /// Coalesces stall and end-file events while fetching replacement URLs.
+    private var refreshingGeneration: Int?
 
     /// Tracks if playback was interrupted by system (phone call, alarm, etc.)
     /// Used to auto-resume when interruption ends.
@@ -364,9 +363,6 @@ final class PlayerService {
         state.currentSegment = nil
         lastSkippedSegmentID = nil
 
-        // Reset stream refresh counter for new video
-        streamRefreshAttempts = 0
-
         // Clear caption state from previous video
         // (will be set later if this video has captions)
         if captionVideoID != video.id || stream?.url.isFileURL == true {
@@ -387,7 +383,7 @@ final class PlayerService {
         // id, so only clear our own). Prevents the time-update gate from leaking if
         // the load flow exits early (issue #956).
         defer {
-            if loadingVideoID == video.id { loadingVideoID = nil }
+            if playbackGeneration == generation, loadingVideoID == video.id { loadingVideoID = nil }
         }
 
         state.setPlaybackState(.loading)
@@ -700,7 +696,7 @@ final class PlayerService {
             // still loading/retrying, suppress the error — it no longer applies to what
             // is on screen. loadingVideoID is reassigned by every new play() call and
             // cleared on success, so a mismatch means we are no longer the active load.
-            guard loadingVideoID == video.id else {
+            guard generation == playbackGeneration, loadingVideoID == video.id else {
                 LoggingService.shared.logPlayer("Ignoring stale playback error for \(video.id.id) — user switched videos")
                 sleepPreventionService.allowSleep()
                 return
@@ -740,6 +736,7 @@ final class PlayerService {
     /// - Parameter shouldSaveProgress: Whether to save watch progress. Set to `false` when video has
     ///   already ended (100% was saved in `backendDidFinishPlaying`).
     func pause(saveProgress shouldSaveProgress: Bool = true) {
+        refreshingGeneration = nil
         sleepPreventionService.allowSleep()
         bilingualPlayback.pauseMeteredWork()
         currentBackend?.pause()
@@ -1446,25 +1443,12 @@ final class PlayerService {
             return
         }
 
-        // Check if we've exceeded refresh attempts
-        streamRefreshAttempts += 1
-        if streamRefreshAttempts > maxStreamRefreshAttempts {
-            LoggingService.shared.logPlayerError("Stream refresh failed: exceeded max attempts (\(maxStreamRefreshAttempts))")
-            toastManager?.show(
-                category: .playerStatus,
-                title: String(localized: "toast.player.streamRefreshFailed.title"),
-                icon: "exclamationmark.triangle",
-                iconColor: .red,
-                autoDismissDelay: 3.0
-            )
-            // Report error to delegate
-            let error = BackendError.loadFailed("Stream refresh failed after \(maxStreamRefreshAttempts) attempts")
-            delegate?.playerService(self, didEncounterError: error)
-            state.setPlaybackState(.failed(error))
-            return
+        let generation = playbackGeneration
+        guard refreshingGeneration != generation else { return }
+        refreshingGeneration = generation
+        defer {
+            if refreshingGeneration == generation { refreshingGeneration = nil }
         }
-
-        LoggingService.shared.logPlayer("Refreshing streams (attempt \(streamRefreshAttempts)/\(maxStreamRefreshAttempts))")
 
         // Show toast that refresh is starting
         toastManager?.show(
@@ -1479,6 +1463,7 @@ final class PlayerService {
             // Fetch fresh streams
             let (_, streams, captions) = try await fetchVideoStreamsAndCaptions(for: video)
 
+            guard refreshingGeneration == generation, generation == playbackGeneration, !Task.isCancelled else { return }
             guard !streams.isEmpty else {
                 throw APIError.noStreams
             }
@@ -1510,8 +1495,7 @@ final class PlayerService {
             // Resume playback with fresh stream
             await play(video: video, stream: newStream, audioStream: newAudioStream, startTime: resumeTime)
 
-            // Reset refresh counter on success
-            streamRefreshAttempts = 0
+            guard playbackGeneration == generation + 1, state.playbackState == .playing else { return }
 
             // Show success toast
             toastManager?.show(
@@ -1523,21 +1507,10 @@ final class PlayerService {
             )
 
         } catch {
+            guard refreshingGeneration == generation, generation == playbackGeneration, !Task.isCancelled else { return }
             LoggingService.shared.logPlayerError("Stream refresh failed", error: error)
-
-            // If still under max attempts, the next error will trigger another refresh
-            // Otherwise, show error to user
-            if streamRefreshAttempts >= maxStreamRefreshAttempts {
-                toastManager?.show(
-                    category: .playerStatus,
-                    title: String(localized: "toast.player.streamRefreshFailed.title"),
-                    icon: "exclamationmark.triangle",
-                    iconColor: .red,
-                    autoDismissDelay: 3.0
-                )
-                delegate?.playerService(self, didEncounterError: error)
-                state.setPlaybackState(.failed(error))
-            }
+            delegate?.playerService(self, didEncounterError: error)
+            state.setPlaybackState(.failed(error))
         }
     }
 
@@ -2370,6 +2343,7 @@ final class PlayerService {
         // verdict is (usually) ready by the time streams come back. Cheap
         // when there's nothing to do — it returns immediately if the
         // verdict is already cached, or if no prior CDN sample exists.
+        let generation = playbackGeneration
         async let _: Void = InvidiousAPI.prewarmProxyDetection(for: instance)
 
         // Fetch full video details, streams, captions, and storyboards in a single API call
@@ -2377,6 +2351,7 @@ final class PlayerService {
         let result = try await contentService.videoWithStreamsAndCaptionsAndStoryboards(id: video.id.videoID, instance: instance)
 
         // Store original (unproxied) streams so we can re-apply proxy when settings change
+        guard generation == playbackGeneration, !Task.isCancelled else { throw CancellationError() }
         self.originalStreams = result.streams
 
         // Apply proxy URL rewriting for instances that support it
@@ -3416,7 +3391,9 @@ extension PlayerService: PlayerBackendDelegate {
     func backend(_ backend: any PlayerBackend, didRequestStreamRefresh atTime: TimeInterval?) {
         LoggingService.shared.logPlayer("Stream refresh requested at time: \(atTime ?? -1)")
 
+        let generation = playbackGeneration
         Task {
+            guard generation == playbackGeneration, currentBackend === backend else { return }
             await refreshStreamsAndResume(atTime: atTime)
         }
     }

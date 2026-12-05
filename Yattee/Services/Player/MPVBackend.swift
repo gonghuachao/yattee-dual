@@ -87,12 +87,12 @@ final class MPVBackend: PlayerBackend {
     private var currentCaption: Caption?
     private let subtitleSelection = MPVSubtitleSelection()
 
-    // Retry mechanism: 4 attempts with increasing timeouts and delays
-    // Attempt 1: 3s timeout, 1s delay | Attempt 2: 3s timeout, 3s delay
-    // Attempt 3: 10s timeout, 5s delay | Attempt 4: 10s timeout, fail
     private var retryCount = 0
-    private let retryDelays: [TimeInterval] = [1, 3, 5]  // Delays between attempts (3 delays = 4 attempts)
-    private let loadTimeouts: [TimeInterval] = [3, 3, 10, 10]  // Timeout per attempt
+    private let retryDelays: [TimeInterval] = [1, 3, 5]
+    // A healthy remote stream can take longer than ten seconds to deliver its
+    // first frame. Restarting the connection early discards that progress.
+    private let remoteLoadTimeouts: [TimeInterval] = [20, 25, 35, 45]
+    private let localLoadTimeouts: [TimeInterval] = [3, 3, 10, 10]
     private var isInitialLoading = false  // Prevents event handler from interfering during load
     private var currentLoadingID: UUID?   // Tracks current load operation for cancellation
     private var isWaitingForExternalAudio = false  // True when waiting for external audio track to load
@@ -625,7 +625,7 @@ final class MPVBackend: PlayerBackend {
                 // Notify delegate that retry is starting
                 delegate?.backend(self, didUpdateRetryState: retryCount, maxRetries: maxRetries, isRetrying: true, exhausted: false)
 
-                let nextTimeout = loadTimeouts[min(retryCount, loadTimeouts.count - 1)]
+                let nextTimeout = currentLoadTimeout
                 LoggingService.shared.warning("MPV stream load retry", category: .mpv, details: "Waiting \(Int(delay))s before attempt \(retryCount + 1)/\(maxRetries + 1) (timeout: \(Int(nextTimeout))s)")
 
                 // Wait before retrying
@@ -659,7 +659,8 @@ final class MPVBackend: PlayerBackend {
 
     /// Timeout for current attempt
     private var currentLoadTimeout: TimeInterval {
-        loadTimeouts[min(retryCount, loadTimeouts.count - 1)]
+        let timeouts = currentStream?.url.isFileURL == true ? localLoadTimeouts : remoteLoadTimeouts
+        return timeouts[min(retryCount, timeouts.count - 1)]
     }
 
     private func resetRetryState() {

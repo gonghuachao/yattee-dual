@@ -135,6 +135,20 @@ enum APIError: Error, LocalizedError, Equatable, Sendable {
         }
     }
 
+    /// Delay before retrying a read of playback metadata. A long server cooldown
+    /// is surfaced to the user rather than issuing a request before it expires.
+    func playbackRetryDelay(afterAttempt attempt: Int) -> TimeInterval? {
+        let backoff: [TimeInterval] = [1, 3, 7]
+        guard backoff.indices.contains(attempt) else { return nil }
+        if case .httpError(408, _) = self { return backoff[attempt] }
+        guard isRetryable else { return nil }
+        if case .rateLimited(let minimum?) = self {
+            guard minimum <= 30 else { return nil }
+            return max(minimum, backoff[attempt])
+        }
+        return backoff[attempt]
+    }
+
     static func == (lhs: APIError, rhs: APIError) -> Bool {
         switch (lhs, rhs) {
         case (.invalidURL, .invalidURL),

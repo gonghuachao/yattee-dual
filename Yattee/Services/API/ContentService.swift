@@ -579,6 +579,23 @@ actor ContentService: ContentServiceProtocol {
     /// Fetches video details, streams, captions, and storyboards in a single API call.
     /// Storyboards are only available for Invidious and Yattee Server instances.
     func videoWithStreamsAndCaptionsAndStoryboards(id: String, instance: Instance) async throws -> (video: Video, streams: [Stream], captions: [Caption], storyboards: [Storyboard]) {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                return try await playbackDetails(id: id, instance: instance)
+            } catch let error as APIError {
+                guard let delay = error.playbackRetryDelay(afterAttempt: attempt) else { throw error }
+                attempt += 1
+                await MainActor.run {
+                    LoggingService.shared.logPlayer("Temporary playback metadata failure; retry in \(delay)s")
+                }
+                try await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
+    private func playbackDetails(id: String, instance: Instance) async throws -> (video: Video, streams: [Stream], captions: [Caption], storyboards: [Storyboard]) {
         switch instance.type {
         case .invidious:
             return try await invidiousAPI(for: instance).videoWithStreamsAndCaptionsAndStoryboards(id: id, instance: instance)

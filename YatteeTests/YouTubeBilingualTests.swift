@@ -260,6 +260,27 @@ private func coldBrewSource() async -> URL {
     }
 }
 
+@Suite("Weak network playback", .enabled(if: Bundle(for: BilingualFixture.self).url(forResource: "RunWeakNetwork", withExtension: "txt") != nil))
+struct WeakNetworkPlaybackTests {
+    @MainActor @Test func playsAfterTwoTemporaryFailuresAndDelayedFirstFrame() async throws {
+        let app = AppEnvironment.shared
+        let restore = useSource(URL(string: "http://127.0.0.1:18772")!, in: app)
+        defer { restore() }
+        let player = app.playerService
+        player.openVideo(Video.metadataUnavailable(for: "slowNetwork", title: "Slow playback"))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(75))
+        while ContinuousClock.now < deadline {
+            if case .failed(let error) = player.state.playbackState {
+                Issue.record("Player failed: \(error)")
+                return
+            }
+            if player.state.playbackState == .playing && player.state.currentTime > 0.5 { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("Playback did not advance after the connection recovered")
+    }
+}
+
 @Suite("iPad system playback", .serialized, .enabled(if: runLiveAcceptance)) struct YouTubeSystemPlaybackTests {
     @MainActor @Test func seekUpdatesDisplayedVideoWhileAudioContinues() async throws {
         try await IPadPlaybackRegression.checkSeekAndAutomaticPiP()
