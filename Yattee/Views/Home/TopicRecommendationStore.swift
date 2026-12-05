@@ -89,9 +89,9 @@ final class TopicRecommendationStore {
     }
 
     /// Keep the ranking within each topic while avoiding repeated cards across the Home page.
-    func homePreviews(excluding watched: Set<String>) -> [(topic: RecommendationTopic, rows: [TopicRecommendation])] {
+    func homePreviews(excluding watched: Set<String>, topicID: UUID? = nil) -> [(topic: RecommendationTopic, rows: [TopicRecommendation])] {
         var shown = watched
-        return topics.map { topic in
+        return topics.filter { topicID == nil || $0.id == topicID }.map { topic in
             var rows: [TopicRecommendation] = []
             for row in topic.results where shown.insert(row.video.id.videoID).inserted {
                 rows.append(row)
@@ -99,6 +99,18 @@ final class TopicRecommendationStore {
             }
             return (topic, rows)
         }
+    }
+
+    /// Interleave topics in rank order and keep the signed-in feed within reach on Home.
+    static func mixedHomeRows(_ groups: [[TopicRecommendation]]) -> [TopicRecommendation] {
+        var rows: [TopicRecommendation] = []
+        for index in 0..<(groups.map(\.count).max() ?? 0) {
+            for group in groups where group.indices.contains(index) {
+                rows.append(group[index])
+                if rows.count == 12 { return rows }
+            }
+        }
+        return rows
     }
 
     func validName(_ raw: String, editing id: UUID? = nil) -> String? {

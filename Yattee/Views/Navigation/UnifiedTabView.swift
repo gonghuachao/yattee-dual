@@ -83,7 +83,7 @@ struct UnifiedTabView: View {
     #endif
 
     #if os(iOS)
-    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
     /// Global trailing edge of the sidebar column and leading edge of the split
     /// view, so the mini player can sit over the detail column.
     @State private var sidebarTrailingEdge: CGFloat = 0

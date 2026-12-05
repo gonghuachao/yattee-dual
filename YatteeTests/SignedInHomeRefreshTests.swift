@@ -4,11 +4,46 @@
 #if os(iOS)
 import Foundation
 import WebKit
+import SwiftUI
 import Testing
 @testable import Yattee
 
 @MainActor
 struct SignedInHomeRefreshTests {
+    @Test func regularWidthHomeStartsWithSidebarHidden() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let suite = "HomeLayout." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "openPersonalYouTubeHomeOnLaunch")
+        let app = AppEnvironment(settingsManager: SettingsManager(defaults: defaults),
+                                 instancesManager: InstancesManager(defaults: defaults), dataManager: try DataManager(inMemory: true),
+                                 navigationCoordinator: NavigationCoordinator(defaults: defaults))
+        let host = UIHostingController(rootView: UnifiedTabView(router: app.navigationCoordinator.router)
+            .appEnvironment(app).environment(app.settingsManager).defaultAppStorage(defaults))
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+
+        func splitView(in controller: UIViewController) -> UISplitViewController? {
+            if let split = controller as? UISplitViewController { return split }
+            for child in controller.children {
+                if let split = splitView(in: child) { return split }
+            }
+            return nil
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while splitView(in: host)?.displayMode != .secondaryOnly && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let split = try #require(splitView(in: host))
+        #expect(split.displayMode == .secondaryOnly)
+    }
+
     @Test func importedVideoCardFactsSurviveSavingAndLegacyRowsRemainPlayable() throws {
         let data = Data(#"[{"id":"a_B-c9d8e7F","title":"Coffee","publishedText":"12 天前","viewLabel":"1.2万次观看"},{"id":"b_B-c9d8e7F","title":"Older import"}]"#.utf8)
         let rows = YouTubeRecommendation.decode(data)

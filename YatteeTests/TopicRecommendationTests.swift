@@ -18,6 +18,18 @@ struct TopicRecommendationTests {
     private let first = Video.metadataUnavailable(for: "DemoVideo01", title: "Studio lighting")
     private let second = Video.metadataUnavailable(for: "DemoVideo02", title: "Portrait lighting")
 
+    @Test func mixedHomeRotatesTopicsAndKeepsEachTopicsRankOrder() {
+        let groups = (0..<3).map { topic in
+            (0..<8).map { index in
+                let video = Video.metadataUnavailable(for: String(format: "%011d", topic * 10 + index), title: "Sample")
+                return TopicRecommendation(video: video, reason: "")
+            }
+        }
+        let rows = TopicRecommendationStore.mixedHomeRows([groups[0], [], groups[1], groups[2]])
+        #expect(rows.map(\.id) == (0..<4).flatMap { index in groups.map { $0[index].id } })
+        #expect(TopicRecommendationStore.mixedHomeRows([]).isEmpty)
+    }
+
     @Test func interestMemoryIgnoresSeekAndReplayAndExpiresImpressions() throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))

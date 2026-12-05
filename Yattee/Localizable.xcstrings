@@ -43,6 +43,7 @@
         }
       }
     },
+    "topics.home.all": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"All topics"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"全部主题"}}}},
     "topics.home.title": {
       "localizations": {
         "en": {

@@ -296,7 +296,7 @@ struct YouTubeRecommendationShelf: View {
                     Text("home.youtube.safariSteps").font(.footnote).foregroundStyle(.secondary)
                     Button(String(localized: "home.youtube.connect")) { accountPage = true }
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
+                    LazyVGrid(columns: HomeRecommendationCard.columns, alignment: .leading, spacing: 18) {
                         ForEach(rows) { row in
                             Button {
                                 if selecting {
@@ -307,25 +307,9 @@ struct YouTubeRecommendationShelf: View {
                                 guard let url = URL(string: "https://www.youtube.com/watch?v=" + row.id) else { return }
                                 navigation.openYouTubeRecommendation(url, in: environment)
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Color.clear.aspectRatio(16.0 / 9, contentMode: .fit)
-                                        .overlay {
-                                            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/" + row.id + "/mqdefault.jpg")) { image in
-                                                image.resizable().scaledToFill()
-                                            } placeholder: { Rectangle().fill(.quaternary) }
-                                        }.clipShape(RoundedRectangle(cornerRadius: 8))
-                                        .overlay(alignment: .topTrailing) {
-                                            if selecting {
-                                                if let i = picked.firstIndex(where: { $0.id == row.id }) {
-                                                    Text(verbatim: String(i+1)).bold().padding(7).background(.regularMaterial, in: Circle()).padding(5)
-                                                } else { Image(systemName: "circle").padding(7).background(.regularMaterial, in: Circle()).padding(5) }
-                                            }
-                                        }
-                                    Text(verbatim: row.title).font(.subheadline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-                                        .padding(.trailing, selecting ? 0 : 42).frame(maxWidth: .infinity, alignment: .leading)
-                                    VideoMetadataLine(video: row.video)
-                                        .padding(.trailing, selecting ? 0 : 42)
-                                }.contentShape(Rectangle())
+                                HomeRecommendationCard(video: row.video, reservesActionSpace: !selecting,
+                                                       isSelecting: selecting,
+                                                       selectionIndex: selecting ? picked.firstIndex(where: { $0.id == row.id }) : nil)
                             }.buttonStyle(.plain)
                             .onScrollVisibilityChange(threshold: 0.6) { visible in
                                 if visible, !selecting, !editingList, !accountPage, !navigation.isPlayerExpanded,

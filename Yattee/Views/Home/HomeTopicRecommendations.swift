@@ -11,6 +11,7 @@ import SwiftUI
 struct HomeTopicRecommendations: View {
     let app: AppEnvironment
     @State private var excluded = Set<String>()
+    @State private var selectedTopic: UUID?
     @State private var hasKey = false
     @State private var enteringKey = false
     @State private var topicAwaitingKey: UUID?
@@ -22,43 +23,26 @@ struct HomeTopicRecommendations: View {
     private var store: TopicRecommendationStore { app.navigationCoordinator.topicRecommendations }
 
     var body: some View {
-        let previews = store.homePreviews(excluding: excluded)
+        let previews = store.homePreviews(excluding: excluded, topicID: selectedTopic)
+        let group = previews.first { $0.topic.id == selectedTopic }
+        let rows = group?.rows ?? TopicRecommendationStore.mixedHomeRows(previews.map(\.rows))
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("topics.home.title").font(.headline)
-                Spacer()
-                Button {
-                    if hasKey { Task { await store.refreshHome(in: app, language: locale.identifier) } }
-                    else { enteringKey = true }
-                } label: {
-                    if store.refreshingHome { Text("topics.updating") }
-                    else if hasKey { Text("topics.home.refresh") }
-                    else { Label("captions.sonnet.key", systemImage: "key") }
-                }
-                .disabled(store.refreshingHome)
-                .accessibilityIdentifier("home.topics.refresh")
-            }
-            if previews.allSatisfy({ $0.rows.isEmpty }) {
-                if store.topics.contains(where: { !$0.results.isEmpty }) {
-                    Text("topics.home.emptyFiltered").font(.subheadline).foregroundStyle(.secondary)
-                } else {
-                    Text("topics.home.empty").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            if keyError {
-                Text("captions.sonnet.keyError").font(.footnote).foregroundStyle(.secondary)
-            }
-            if let problem = store.homeRefreshError {
-                Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
-            }
-            ForEach(previews, id: \.topic.id) { group in
-                HStack {
-                    Button {
-                        app.navigationCoordinator.router.select(.recommendationTopic(group.topic.id))
-                    } label: {
-                        Text(verbatim: group.topic.name).font(.subheadline.bold())
+                Menu {
+                    Button(String(localized: "topics.home.all")) { selectedTopic = nil }
+                    ForEach(store.topics) { topic in
+                        Button(topic.name) { selectedTopic = topic.id }
                     }
-                    Spacer()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(verbatim: group?.topic.name ?? String(localized: "topics.home.title"))
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                    .font(.headline)
+                    .frame(minHeight: 44)
+                }
+                Spacer()
+                if let group {
                     Button {
                         if hasKey || group.topic.isTalks {
                             Task { await store.refresh(group.topic.id, in: app, language: locale.identifier) }
@@ -68,53 +52,56 @@ struct HomeTopicRecommendations: View {
                         }
                     } label: {
                         Text(store.pending[group.topic.id] == nil ? LocalizedStringKey("topics.nextBatch") : LocalizedStringKey("topics.updating"))
-                            .font(.subheadline)
                             .frame(minHeight: 44)
                     }
-                    .accessibilityHint(Text(verbatim: group.topic.name))
                     .disabled(store.pending[group.topic.id] != nil || store.refreshingHome)
                     .accessibilityIdentifier("home.topics.refresh." + group.topic.id.uuidString)
+                } else {
+                    Button {
+                        if hasKey { Task { await store.refreshHome(in: app, language: locale.identifier) } }
+                        else { enteringKey = true }
+                    } label: {
+                        if store.refreshingHome { Text("topics.updating") }
+                        else if hasKey { Text("topics.home.refresh") }
+                        else { Label("captions.sonnet.key", systemImage: "key") }
+                    }
+                    .disabled(store.refreshingHome)
+                    .accessibilityIdentifier("home.topics.refresh")
                 }
-                if let error = store.errors[group.topic.id] {
-                    Text(verbatim: error).font(.footnote).foregroundStyle(.secondary)
-                }
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(group.rows) { row in
-                            Button {
-                                app.instancesManager.prepareTopicPlayback(for: row.video)
-                                app.playerService.openVideo(row.video)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    AsyncImage(url: row.video.reliableThumbnailURL) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: { Rectangle().fill(.quaternary) }
-                                    .frame(width: 176, height: 99)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                                    if row.discovery == true { Label("discovery.angle", systemImage: "safari").font(.caption).foregroundStyle(.secondary) }
-                                    Text(verbatim: row.video.title).font(.subheadline.bold()).lineLimit(2)
-                                    VideoMetadataLine(video: row.video)
-                                    Text(verbatim: row.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                }
-                                .frame(width: 176, alignment: .leading)
-                                .multilineTextAlignment(.leading)
-                                .contentShape(Rectangle())
+            }
+            if keyError { Text("captions.sonnet.keyError").font(.footnote).foregroundStyle(.secondary) }
+            if let problem = (group.map { store.errors[$0.topic.id] } ?? store.homeRefreshError) {
+                Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
+            }
+            if rows.isEmpty {
+                let hadResults = group.map { !$0.topic.results.isEmpty } ?? store.topics.contains { !$0.results.isEmpty }
+                Text(hadResults ? LocalizedStringKey("topics.home.emptyFiltered") : LocalizedStringKey("topics.home.empty"))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: HomeRecommendationCard.columns, alignment: .leading, spacing: 18) {
+                    ForEach(rows) { row in
+                        Button {
+                            app.instancesManager.prepareTopicPlayback(for: row.video)
+                            app.playerService.openVideo(row.video)
+                        } label: {
+                            HomeRecommendationCard(video: row.video)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.topics.video." + row.video.id.videoID)
+                        .contextMenu {
+                            if let topic = previews.first(where: { $0.rows.contains(row) })?.topic {
+                                Button(topic.name) { app.navigationCoordinator.router.select(.recommendationTopic(topic.id)) }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("home.topics.video." + row.video.id.videoID)
-                            .contextMenu {
-                                if app.queueManager.isQueueEnabled {
-                                    Button {
-                                        app.instancesManager.prepareTopicPlayback(for: row.video)
-                                        app.queueManager.addToQueue(row.video)
-                                        app.toastManager.showSuccess(String(localized: "topics.queued"))
-                                    } label: { Label("queue.action.addToQueue", systemImage: "text.append") }
-                                }
+                            if app.queueManager.isQueueEnabled {
+                                Button {
+                                    app.instancesManager.prepareTopicPlayback(for: row.video)
+                                    app.queueManager.addToQueue(row.video)
+                                    app.toastManager.showSuccess(String(localized: "topics.queued"))
+                                } label: { Label("queue.action.addToQueue", systemImage: "text.append") }
                             }
                         }
                     }
                 }
-                .scrollIndicators(.hidden)
             }
         }
         .padding(.horizontal).padding(.bottom)
