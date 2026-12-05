@@ -193,7 +193,8 @@ struct TopicRecommendationTests {
         #expect(saved.results.first?.searchQuery != nil && saved.rankedBy == nil)
         #expect(store.errors[legacy.id] == TopicRecommendationError.noCandidates.localizedDescription)
         reopened.rename(legacy.id, to: "Gardening")
-        #expect(!TopicRecommendationStore(defaults: defaults).topics.contains(where: \.isTalks))
+        let hasBuiltInTalks = TopicRecommendationStore(defaults: defaults).topics.contains(where: \.isTalks)
+        #expect(!hasBuiltInTalks)
     }
 
     @Test func preservesLastSuccessAfterFailureAndIgnoresObsoleteResponse() async throws {
