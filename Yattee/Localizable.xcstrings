@@ -10,7 +10,7 @@
     "discovery.hide" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not interested"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不感兴趣"}}}},
     "discovery.direction" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Try another angle, e.g. first-hand accounts of failed projects"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"换个角度，例如：找几个亲历失败的项目复盘"}}}},
     "discovery.useInterests" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Personalize with my activity"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"结合我的兴趣推荐"}}}},
-    "discovery.interestExplanation" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"On refresh, Claude receives a small sample of viewing completion, saved titles and bookmark tags. Each search also explores adjacent fields."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"点击刷新时，Claude 会参考少量实际观看完成度、收藏和下载的标题，以及书签标签，并探索相邻领域。"}}}},
+    "discovery.interestExplanation" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"When personalization is on, Claude uses a small sample of viewing completion, saved titles and bookmark tags. Each search also explores adjacent fields."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开启个性化推荐时，Claude 会参考少量实际观看完成度、收藏和下载的标题，以及书签标签，并探索相邻领域。"}}}},
     "youtube.subscribe.account": {
       "localizations": {
         "en": {
@@ -48,13 +48,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI picks by topic"
+            "value": "Picks by topic"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI 分类精选"
+            "value": "分类精选"
           }
         }
       }
@@ -64,19 +64,23 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find unwatched videos for your topics with Claude."
+            "value": "Refresh a topic to find unwatched videos."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用 Claude 为你的主题查找还没看过的视频。"
+            "value": "刷新主题，查找还没看过的视频。"
           }
         }
       }
     },
     "music.version.original": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Original"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"原版"}}}},
     "music.version.mv": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Official MV"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"官方 MV"}}}},
+    "music.personal.onlyMV": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only songs with official MVs"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只看有官方 MV 的歌曲"}}}},
+    "music.personal.checkMV %lld %lld": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Checking songs · %1$lld/%2$lld"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在检查歌曲 · %1$lld/%2$lld"}}}},
+    "music.personal.mvInterrupted": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Some songs could not be checked."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"部分歌曲暂时无法检查。"}}}},
+    "music.personal.noMV": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"No matching official MVs"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"没有符合条件的官方 MV"}}}},
     "music.personal.original": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Play from Apple Music Library"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 Apple Music 资料库播放"}}}},
     "music.personal.denied": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Music library access is off for Yattee."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Yattee 当前没有访问本机音乐资料库的权限。"}}}},
     "music.personal.missing": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"This recording could not be identified in the music library on this device."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在这台设备的音乐资料库中未找到相同录音。"}}}},
@@ -86,6 +90,7 @@
     "music.personal.title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"My Music"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"我的音乐"}}}},
     "music.personal.find": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Find this recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"查找这个版本"}}}},
     "home.youtube.playlistShortcut": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Playlist from YouTube Home"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从 YouTube 首页建列表"}}}},
+    "topics.updating": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Updating…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"更新中…"}}}},
     "topics.nextBatch": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"New picks"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"换一批"}}}},
     "offline.addCaptions": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add offline bilingual captions"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"补下载中英字幕"}}}},
     "offline.bilingualChoice": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"English + Simplified Chinese when available"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"优先中英双字幕"}}}},
@@ -110,13 +115,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You’ve watched the available picks. Refresh for more."
+            "value": "No new picks to show. Choose a topic to find more."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这些精选你已经看过了，可以刷新获取更多推荐。"
+            "value": "当前没有新的精选，可以在感兴趣的主题旁点「换一批」。"
           }
         }
       }
@@ -137,15 +142,20 @@
     "topics.model" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Claude model"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude 模型"}}}},
     "topics.refresh" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refresh recommendations"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "刷新推荐"}}}},
     "topics.empty" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refresh to find videos for this topic."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "点“刷新推荐”即可查找这个主题的视频。"}}}},
+    "topics.talksSource %@" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search source: %@. With an API key, Claude uses the topic and public video details to rank results. If unavailable, refresh uses Chinese and English public searches."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索来源：%@。提供 API 密钥后，Claude 会根据主题和公开视频信息排序。模型不可用时，刷新会使用中英文公开搜索。"}}}},
+    "topics.publicSearch" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Public search"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"公开搜索"}}}},
+    "topics.searched %@" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Public search · %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"公开搜索 · %@"}}}},
+    "topics.searchMatch %@" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search result for “%@”"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索词「%@」"}}}},
+    "topics.emptyFiltered" : {"localizations":{"en":{"stringUnit":{"state":"translated","value":"These picks are watched or hidden. Refresh for more."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这批视频已看过或已隐藏，可以刷新获取更多推荐。"}}}},
     "topics.source %@" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Search source: %@. Refresh sends the topic and public video details to Anthropic using your API key."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "搜索来源：%@。刷新时会用你的 API 密钥将主题和公开视频信息发送给 Anthropic。"}}}},
     "topics.ranked %@ %@" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ranked by %1$@ · %2$@"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@ 推荐 · %2$@"}}}},
     "topics.queued" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Added to the end of the queue"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "已加入播放队列末尾"}}}},
     "topics.error.key" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add your Anthropic API key in Settings → Subtitles, then refresh."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请在「设置 → 字幕」中添加 Anthropic API 密钥，再刷新推荐。"}}}},
     "topics.error.service" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Claude couldn’t complete this refresh. Check your API key, model access, balance and connection, then retry."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude 未能完成刷新。请检查 API 密钥、模型权限、余额和网络，再试一次。"}}}},
     "topics.error.response" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Claude returned an incomplete selection. Refresh to try again."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Claude 返回的推荐不完整，请重新刷新。"}}}},
-    "topics.error.noCandidates" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No matching videos were found. Try a different topic name or refresh later."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有找到匹配的视频，请尝试修改主题名或稍后刷新。"}}}},
+    "topics.error.noCandidates" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No new matching videos were found. Try again later."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂时没有找到新的匹配视频，请稍后再试。"}}}},
     "topics.error.search" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The video search source is unavailable. Check the connection or choose another YouTube source in Settings."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "视频搜索源暂时不可用。请检查网络，或在设置中选择其他 YouTube 来源。"}}}},
-    "home.youtube.load50" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Load 50 more"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "继续加载 50 个"}}}},
+    "home.youtube.loadMore %lld" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Load up to %lld more"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "再加载最多 %lld 条推荐"}}}},
     "home.youtube.pageTimedOut": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "YouTube Home took too long to load. Tap again to continue."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "等待 YouTube 首页加载超时，点一下可继续。"}}}},
     "home.youtube.duplicates": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only previously loaded videos appeared. Try loading the next batch."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "这批只读到已有视频，可以继续加载。"}}}},
     "home.youtube.added %lld": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Added %lld recommendations."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "新增 %lld 条推荐。"}}}},

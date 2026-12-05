@@ -167,10 +167,8 @@ final class QueueManager {
                 let video = videos[index]
                 if let provider = streamProvider, let result = provider(video) {
                     playerService?.openVideo(video, stream: result.stream!, audioStream: result.audioStream)
-                } else if let startTime {
-                    playerService?.openVideo(video, startTime: startTime)
                 } else {
-                    playerService?.openVideo(video)
+                    playerService?.openVideo(video, startTime: startTime, showMusicVideo: queueSource == .officialMusicVideos)
                 }
             }
             return
@@ -213,10 +211,8 @@ final class QueueManager {
         let videoToPlay = videos[index]
         if let provider = streamProvider, let result = provider(videoToPlay) {
             playerService?.openVideo(videoToPlay, stream: result.stream!, audioStream: result.audioStream)
-        } else if let startTime {
-            playerService?.openVideo(videoToPlay, startTime: startTime)
         } else {
-            playerService?.openVideo(videoToPlay)
+            playerService?.openVideo(videoToPlay, startTime: startTime, showMusicVideo: queueSource == .officialMusicVideos)
         }
     }
 
@@ -429,8 +425,8 @@ final class QueueManager {
             _ = continuation
             return ([], nil)
 
-        case .manual:
-            // Manual entries don't have continuation
+        case .manual, .officialMusicVideos:
+            // These lists have no continuation.
             return ([], nil)
 
         case .mediaBrowser:

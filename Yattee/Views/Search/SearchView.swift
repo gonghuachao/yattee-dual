@@ -697,7 +697,7 @@ struct SearchView: View {
                                 // Header - tappable to expand/collapse when more than 5 items
                                 #if os(tvOS)
                                 HStack {
-                                    Text(String(localized: "search.recentSearches.title"))
+                                    Label(String(localized: "search.recentSearches.title"), systemImage: "clock.arrow.circlepath")
                                         .font(.headline)
                                         .foregroundStyle(.primary)
                                     Spacer()
@@ -713,7 +713,7 @@ struct SearchView: View {
                                     }
                                 } label: {
                                     HStack {
-                                        Text(String(localized: "search.recentSearches.title"))
+                                        Label(String(localized: "search.recentSearches.title"), systemImage: "clock.arrow.circlepath")
                                             .font(.headline)
                                             .foregroundStyle(.primary)
                                         Spacer()
@@ -738,8 +738,6 @@ struct SearchView: View {
                                             executeSearch(history.query)
                                         } label: {
                                             HStack(spacing: 12) {
-                                                Image(systemName: "clock.arrow.circlepath")
-                                                    .foregroundStyle(.secondary)
                                                 Text(history.query)
                                                     .foregroundStyle(.primary)
                                                 Spacer()

@@ -28,6 +28,11 @@ final class PlayerService {
 
     /// Selecting an official music video requests picture for this opening only.
     private var explicitMusicVideoID: VideoID?
+    var currentMusicVideoSource: QueueSource? {
+        guard let id = explicitMusicVideoID, id == state.currentVideo?.id else { return nil }
+        return .officialMusicVideos
+    }
+
     var currentAudioModeEnabled: Bool { prefersAudioOnly(for: state.currentVideo?.id) }
 
     private func prefersAudioOnly(for id: VideoID?) -> Bool {
@@ -1078,7 +1083,8 @@ final class PlayerService {
             video: currentVideo,
             stream: state.currentStream,
             audioStream: state.currentAudioStream,
-            startTime: state.currentTime
+            startTime: state.currentTime,
+            queueSource: currentMusicVideoSource
         )
         state.pushToHistory(historyItem)
     }
@@ -1088,6 +1094,7 @@ final class PlayerService {
     /// Always prefers local downloaded content over pre-loaded network streams.
     /// For media browser videos, resolves stream and captions on-demand.
     private func playQueuedVideo(_ queuedVideo: QueuedVideo) async {
+        explicitMusicVideoID = queuedVideo.queueSource == .officialMusicVideos ? queuedVideo.video.id : nil
         // Check if this is a media source video needing on-demand resolution
         // Uses unified method that fetches folder contents dynamically - works from any playback source
         LoggingService.shared.debug("[SubtitleDebug] playQueuedVideo called, isFromMediaSource=\(queuedVideo.video.isFromMediaSource), videoID=\(queuedVideo.video.id.videoID)", category: .player)
@@ -1161,7 +1168,7 @@ final class PlayerService {
             var stream = queuedVideo.stream
             var audioStream = queuedVideo.audioStream
             if let preResolved = stream, !preResolved.url.isFileURL,
-               preResolved.isAudioOnly != (settingsManager?.audioOnlyModeEnabled == true) {
+               preResolved.isAudioOnly != prefersAudioOnly(for: queuedVideo.video.id) {
                 // Pre-resolved before an audio-mode toggle - discard so selection re-runs
                 stream = nil
                 audioStream = nil
@@ -1202,8 +1209,13 @@ final class PlayerService {
         fallbackStream: Stream? = nil,
         fallbackAudioStream: Stream? = nil,
         startTime: TimeInterval? = nil,
-        forceStartTime: Bool = false
+        forceStartTime: Bool = false,
+        showMusicVideo: Bool? = nil
     ) async {
+        if let showMusicVideo { explicitMusicVideoID = showMusicVideo ? video.id : nil }
+        let refreshStreams = showMusicVideo == true && fallbackStream?.isAudioOnly == true && fallbackStream?.url.isFileURL == false
+        let fallbackStream = refreshStreams ? nil : fallbackStream
+        let fallbackAudioStream = refreshStreams ? nil : fallbackAudioStream
         // Check if this is a media source video needing on-demand resolution
         // Uses unified method that fetches folder contents dynamically - works from any playback source
         if video.isFromMediaSource {
@@ -1312,7 +1324,7 @@ final class PlayerService {
 
         // An online player for the same ID may still be buffering after going
         // offline. Reopen its saved file instead of bringing back that player.
-        let reuseCurrentPlayback = isCurrentlyPlaying(video: video) && (
+        let reuseCurrentPlayback = isCurrentlyPlaying(video: video) && !(showMusicVideo && state.currentStream?.isAudioOnly == true) && (
             state.currentStream?.url.isFileURL == true ||
                 downloadManager?.localURL(for: video.id).map { FileManager.default.fileExists(atPath: $0.path) } != true
         )
@@ -1456,13 +1468,14 @@ final class PlayerService {
         if let previous = state.retreatQueue() {
             // Push current video to front of queue (starts at 0 when replayed)
             if let currentVideo = state.currentVideo {
-                state.insertNext(currentVideo, stream: state.currentStream, audioStream: state.currentAudioStream)
+                state.insertNext(currentVideo, stream: state.currentStream, audioStream: state.currentAudioStream, queueSource: currentMusicVideoSource)
             }
 
+            explicitMusicVideoID = previous.queueSource == .officialMusicVideos ? previous.video.id : nil
             var stream = previous.stream
             var audioStream = previous.audioStream
             if let preResolved = stream, !preResolved.url.isFileURL,
-               preResolved.isAudioOnly != (settingsManager?.audioOnlyModeEnabled == true) {
+               preResolved.isAudioOnly != prefersAudioOnly(for: previous.video.id) {
                 // Resolved before an audio-mode toggle - discard so selection re-runs
                 stream = nil
                 audioStream = nil

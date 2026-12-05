@@ -52,6 +52,70 @@ enum TopicRecommendations {
                      enrich: ((Video) async -> String?)? = nil,
                      search: (String) async throws -> [Video],
                      ask: Ask) async throws -> [TopicRecommendation] {
+        do {
+            return try await ranked(topic: topic, language: language, interests: interests, excluded: excluded,
+                                    enrich: enrich, search: search, ask: ask)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            guard topic.isTalks else { throw error }
+            return try await publicTalks(excluding: excluded.union(topic.results.map { $0.id.videoID }),
+                                         language: language, search: search)
+        }
+    }
+
+    private static func isPublicVideo(_ video: Video) -> Bool {
+        let id = video.id.videoID
+        guard video.id == .global(id), !video.isUpcoming, let url = URL(string: "https://youtu.be/" + id) else { return false }
+        return YouTubeHomeVideo(url)?.videoID == id
+    }
+
+    @MainActor
+    private static func publicTalks(excluding excluded: Set<String>, language: String,
+                                    search: (String) async throws -> [Video]) async throws -> [TopicRecommendation] {
+        let queries = ["圆桌派 优酷纪实 完整版", "TED Talks", "一席 演讲", "Long Now Foundation talks"]
+        var groups = [[TopicRecommendation]]()
+        var completedSearch = false
+        for query in queries {
+            try Task.checkCancellation()
+            do {
+                let videos = try await search(query)
+                completedSearch = true
+                let reason = String(localized: "topics.searchMatch \(query)", locale: Locale(identifier: language))
+                let rows = videos.prefix(24).compactMap { video -> TopicRecommendation? in
+                    guard isPublicVideo(video), !excluded.contains(video.id.videoID), !video.isKnownShort,
+                          !video.hasPlaceholderTitle, !video.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          video.duration == 0 || video.duration >= 240 else { return nil }
+                    return TopicRecommendation(video: video, reason: reason, searchQuery: query)
+                }
+                groups.append(rows)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+        try Task.checkCancellation()
+        guard completedSearch else { throw TopicRecommendationError.searchFailed }
+        // Preserve search order within each query and alternate Chinese and English sources.
+        var seen = Set<String>()
+        var rows = [TopicRecommendation]()
+        for offset in 0..<(groups.map(\.count).max() ?? 0) {
+            for group in groups where group.indices.contains(offset) {
+                let row = group[offset]
+                if seen.insert(row.id.videoID).inserted { rows.append(row) }
+                if rows.count == 12 { return rows }
+            }
+        }
+        guard !rows.isEmpty else { throw TopicRecommendationError.noCandidates }
+        return rows
+    }
+
+    @MainActor
+    private static func ranked(topic: RecommendationTopic, language: String,
+                               interests: [String], excluded: Set<String>, enrich: ((Video) async -> String?)?,
+                               search: (String) async throws -> [Video], ask: Ask) async throws -> [TopicRecommendation] {
         struct Plan: Decodable { let queries: [String] }
         struct Choice: Decodable { let id: String; let reason: String }
         struct Ranking: Decodable { let choices: [Choice] }
@@ -83,9 +147,7 @@ enum TopicRecommendations {
                 let countBeforeSearch = candidates.count
                 for video in results.prefix(24) {
                     let id = video.id.videoID
-                    guard video.id == .global(id), videos[id] == nil, !previousIDs.contains(id), !video.isUpcoming,
-                          let url = URL(string: "https://youtu.be/" + id),
-                          YouTubeHomeVideo(url)?.videoID == id else { continue }
+                    guard isPublicVideo(video), videos[id] == nil, !previousIDs.contains(id) else { continue }
                     guard candidates.count - countBeforeSearch < 9 else { break }
                     videos[id] = video
                     candidates.append(Candidate(id: id, title: String(video.title.prefix(180)),
@@ -95,6 +157,8 @@ enum TopicRecommendations {
                                                 views: video.viewCount, discovery: index >= 3))
                 }
                 if candidates.count > countBeforeSearch { sampleIndices.append(countBeforeSearch) }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 try Task.checkCancellation()
                 // Another planned search may still supply a useful set.

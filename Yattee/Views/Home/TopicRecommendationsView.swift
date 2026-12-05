@@ -81,6 +81,7 @@ struct TopicRecommendationsView: View {
     let app: AppEnvironment
     @State private var renaming = false
     @State private var direction = ""
+    @State private var omitted = Set<String>()
     @State private var choosing = false
     @State private var picked = [Video]()
     @State private var arranging = false
@@ -96,6 +97,7 @@ struct TopicRecommendationsView: View {
 
     var body: some View {
         if let topic = store.topics.first(where: { $0.id == id }) {
+            let visible = topic.results.filter { !omitted.contains($0.id.videoID) }
             List {
                 Section {
                     TextField("discovery.direction", text: $direction, axis: .vertical)
@@ -116,19 +118,23 @@ struct TopicRecommendationsView: View {
                         Task { await refresh() }
                     } label: {
                         HStack {
-                            Label("topics.refresh", systemImage: "arrow.clockwise")
+                            Text("topics.refresh")
                             if store.pending[id] != nil { Spacer(); ProgressView() }
                         }
                     }
-                    .disabled(store.pending[id] != nil || choosing)
+                    .disabled(store.pending[id] != nil || choosing || app.settingsManager.incognitoModeEnabled)
                     .accessibilityIdentifier("topic.refresh")
                 } footer: {
-                    Text("topics.source \(instance.displayName)")
+                    if topic.isTalks {
+                        Text("topics.talksSource \(instance.displayName)")
+                    } else {
+                        Text("topics.source \(instance.displayName)")
+                    }
                 }
                 if let error = store.errors[id] {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                 }
-                if !topic.results.isEmpty {
+                if !visible.isEmpty {
                     Section {
                         HStack {
                             Button(choosing ? String(localized: "common.cancel") : String(localized: "home.youtube.selectVideos")) {
@@ -140,20 +146,29 @@ struct TopicRecommendationsView: View {
                                 Button("library.arrange") { arranging = true }.disabled(picked.isEmpty)
                             }
                         }
-                        ForEach(topic.results) { result in
+                        ForEach(visible) { result in
                             row(result)
                         }
                     } header: {
-                        if let date = topic.refreshedAt, let model = topic.rankedBy {
-                            Text("topics.ranked \(model.rawValue) \(date.formatted(date: .abbreviated, time: .shortened))")
+                        if let date = topic.refreshedAt {
+                            let timestamp = date.formatted(date: .abbreviated, time: .shortened)
+                            if let model = topic.rankedBy { Text("topics.ranked \(model.rawValue) \(timestamp)") }
+                            else { Text("topics.searched \(timestamp)") }
                         }
                     }
                 } else if store.pending[id] == nil && store.errors[id] == nil {
-                    Text("topics.empty").foregroundStyle(.secondary)
+                    if topic.results.isEmpty { Text("topics.empty").foregroundStyle(.secondary) }
+                    else { Text("topics.emptyFiltered").foregroundStyle(.secondary) }
                 }
             }
             .safeAreaPadding(.bottom, playerClearance)
             .navigationTitle(topic.name)
+            .onChange(of: topic.results.map { $0.id.videoID }, initial: true) { _, ids in
+                updateOmissions(ids)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .watchHistoryDidChange)) { _ in
+                updateOmissions(topic.results.map { $0.id.videoID })
+            }
             .onChange(of: topic.id, initial: true) { direction = topic.steering ?? "" }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -228,7 +243,14 @@ struct TopicRecommendationsView: View {
         }
     }
 
+    private func updateOmissions(_ ids: [String]) {
+        omitted = app.navigationCoordinator.youtubeRecommendations.memory.suppressed()
+            .union(app.dataManager.watchedYouTubeIDs(among: Set(ids)))
+        picked.removeAll { omitted.contains($0.id.videoID) }
+    }
+
     private func refresh() async {
+        guard !app.settingsManager.incognitoModeEnabled else { return }
         store.steer(direction, for: id)
         await store.refresh(id, in: app, language: locale.identifier)
     }
@@ -252,19 +274,23 @@ extension TopicRecommendationStore {
         let memory = app.navigationCoordinator.youtubeRecommendations.memory
         let useInterests = UserDefaults.standard.object(forKey: "discovery.useInterests") as? Bool ?? true
         let interests = useInterests ? discoveryInterests(app, memory: memory) : []
-        return try await TopicRecommendations.load(topic: topic, language: language, interests: interests,
+        let rows = try await TopicRecommendations.load(topic: topic, language: language, interests: interests,
             excluded: memory.suppressed(), enrich: { video in
                 guard !app.settingsManager.incognitoModeEnabled else { return nil }
                 return try? await app.contentService.video(id: video.id.videoID, instance: source).description
             }, search: { query in
             guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
             let results = try await app.contentService.search(query: query, instance: source).videos
+            guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
             let watched = app.dataManager.watchedYouTubeIDs(among: Set(results.map { $0.id.videoID }))
             return results.filter { !watched.contains($0.id.videoID) }
         }, ask: { stage, model, input in
             guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
             return try await TopicRecommendations.ask(stage, model: model, input: input)
         })
+        guard !app.settingsManager.incognitoModeEnabled else { throw CancellationError() }
+        let excluded = memory.suppressed().union(app.dataManager.watchedYouTubeIDs(among: Set(rows.map { $0.id.videoID })))
+        return rows.filter { !excluded.contains($0.id.videoID) }
     }
     /// A bounded sample of affirmative choices. Notes, account IDs and viewing timelines stay local.
     private static func discoveryInterests(_ app: AppEnvironment, memory: DiscoveryMemory) -> [String] {

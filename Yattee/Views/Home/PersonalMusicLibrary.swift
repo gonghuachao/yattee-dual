@@ -38,6 +38,22 @@ enum PersonalMusicLibrary {
         return load(bundled: bundled, saved: saved)
     }()
 
+    static func visibleTracks(_ tracks: [PersonalMusicTrack], query: String, matches: [String: PersonalMusicVersions]?) -> [PersonalMusicTrack] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tracks.filter { track in
+            if let matches, matches[track.id] == nil { return false }
+            return term.isEmpty || [track.title, track.artist, track.album].contains { $0.localizedStandardContains(term) }
+        }
+    }
+
+    static func queue(startingAt track: PersonalMusicTrack, rows: [PersonalMusicTrack], matches: [String: PersonalMusicVersions]?) -> [Video] {
+        guard let start = rows.firstIndex(of: track) else { return [] }
+        return rows[start...].compactMap { row in
+            if let matches { return matches[row.id].map { row.video(withID: $0.musicVideoID) } }
+            return row.video
+        }
+    }
+
     static func load(bundled: URL?, saved: URL) -> [PersonalMusicTrack] {
         for source in [bundled, saved].compactMap({ $0 }) {
             guard let data = try? Data(contentsOf: source), data.count < 10_000_000,
@@ -75,35 +91,59 @@ private struct PersonalMusicLibraryView: View {
     @Environment(\.appEnvironment) private var app
     @State private var query = ""
 
-    private var filtered: [PersonalMusicTrack] {
-        let tracks = PersonalMusicLibrary.tracks
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return tracks }
-        return tracks.filter { [$0.title, $0.artist, $0.album].contains { $0.localizedStandardContains(term) } }
-    }
+    @State private var onlyMusicVideos = false
+    @State private var filter = PersonalMusicVideoFilter()
+    @State private var retryCount = 0
 
     var body: some View {
-        let rows = filtered
-        List(rows) { track in
-            if track.videoID != nil {
-                Button {
-                    guard let app, let start = rows.firstIndex(where: { $0.id == track.id }) else { return }
-                    let videos = rows[start...].compactMap(\.video)
-                    RecommendationQueue(videos: videos, sourceLabel: String(localized: "music.personal.title")).start(in: app)
-                } label: {
-                    row(track)
+        let tracks = PersonalMusicLibrary.tracks
+        let matches = onlyMusicVideos ? filter.matches : nil
+        let rows = PersonalMusicLibrary.visibleTracks(tracks, query: query, matches: matches)
+        List {
+            Toggle(isOn: $onlyMusicVideos) {
+                Label("music.personal.onlyMV", systemImage: "music.note.tv")
+            }
+            .accessibilityIdentifier("music.personal.onlyMV")
+            if onlyMusicVideos {
+                if filter.isChecking {
+                    ProgressView(value: Double(filter.checked), total: Double(max(1, tracks.count))) {
+                        Text("music.personal.checkMV \(filter.checked) \(tracks.count)")
+                    }
+                } else if filter.interrupted {
+                    HStack {
+                        Text("music.personal.mvInterrupted")
+                        Spacer()
+                        Button(String(localized: "common.retry")) { retryCount += 1 }
+                    }
+                } else if rows.isEmpty {
+                    Text("music.personal.noMV").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-            } else {
-                NavigationLink {
-                    PersonalMusicOriginalView(track: track)
-                } label: {
-                    row(track)
+            }
+            ForEach(rows) { track in
+                if onlyMusicVideos || track.videoID != nil {
+                    Button {
+                        guard let app else { return }
+                        let videos = PersonalMusicLibrary.queue(startingAt: track, rows: rows, matches: matches)
+                        RecommendationQueue(videos: videos, sourceLabel: String(localized: "music.personal.title"),
+                                            queueSource: onlyMusicVideos ? .officialMusicVideos : nil).start(in: app)
+                    } label: {
+                        row(track)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        PersonalMusicOriginalView(track: track)
+                    } label: {
+                        row(track)
+                    }
                 }
             }
         }
         .navigationTitle(Text("music.personal.title"))
         .searchable(text: $query)
+        .task(id: onlyMusicVideos ? retryCount : nil) {
+            if onlyMusicVideos { await filter.scan(tracks, retry: retryCount > 0) }
+        }
     }
 
     private func row(_ track: PersonalMusicTrack) -> some View {
@@ -111,7 +151,7 @@ private struct PersonalMusicLibraryView: View {
             Text(verbatim: track.title)
             Text(verbatim: [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.subheadline).foregroundStyle(.secondary)
-            if track.videoID == nil {
+            if !onlyMusicVideos, track.videoID == nil {
                 Label("music.personal.original", systemImage: "music.note").font(.caption)
             }
         }

@@ -17,7 +17,10 @@ var ExtensionPreprocessingJS = {
         if (!official) { request.completionFunction({}); return; }
         if (page.pathname === "/") {
             const visible = [];
-            const others = [];
+            // Keep two native pages, favoring the user's current scroll position.
+            const maxRows = 300;
+            const after = [];
+            const before = [];
             const seen = new Set();
             for (const link of document.querySelectorAll("a[href]")) {
                 if (!link.getClientRects().length || link.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytm-promoted-video-renderer")) continue;
@@ -33,10 +36,13 @@ var ExtensionPreprocessingJS = {
                 seen.add(id);
                 const rect = link.getBoundingClientRect?.();
                 const inView = rect && rect.bottom > 0 && rect.top < document.documentElement.clientHeight;
-                const group = inView ? visible : others;
-                if (group.length < 160) group.push({ id, title: Array.from(title).slice(0, 140).join(""), ...mountedMetadata(card) });
+                const group = inView ? visible : rect?.bottom <= 0 ? before : after;
+                if (group === before && group.length === maxRows) group.shift();
+                if (group.length < maxRows) group.push({ id, title: Array.from(title).slice(0, 140).join(""), ...mountedMetadata(card) });
             }
-            result.rows = visible.concat(others).slice(0, 160);
+            const forward = visible.concat(after).slice(0, maxRows);
+            const remaining = maxRows - forward.length;
+            result.rows = remaining > 0 ? forward.concat(before.slice(-remaining)) : forward;
         } else if (official && (page.pathname === "/watch" || /^\/(?:live|shorts|clip)\//.test(page.pathname))) {
             // Safari's share item can lag behind a navigation inside YouTube's web app.
             result.url = page.href;

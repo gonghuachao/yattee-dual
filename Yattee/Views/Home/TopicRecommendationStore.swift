@@ -24,6 +24,7 @@ struct TopicRecommendation: Codable, Identifiable, Hashable, Sendable {
     let video: Video
     let reason: String
     var discovery: Bool?
+    var searchQuery: String?
     var id: VideoID { video.id }
 }
 
@@ -35,6 +36,9 @@ struct RecommendationTopic: Codable, Identifiable, Sendable {
     var results: [TopicRecommendation] = []
     var refreshedAt: Date?
     var rankedBy: TopicModel?
+    enum BuiltIn: String, Codable, Sendable { case talks }
+    var builtIn: BuiltIn?
+    var isTalks: Bool { builtIn == .talks }
 }
 
 @Observable @MainActor
@@ -43,6 +47,7 @@ final class TopicRecommendationStore {
     private let defaults: UserDefaults
     private(set) var topics: [RecommendationTopic]
     private let talksKey = "discovery.addedTalksTopic.v1"
+    private let talksIdentityKey = "discovery.identifiedTalksTopic.v1"
     private(set) var refreshingHome = false
     private(set) var homeRefreshError: String?
     private(set) var pending: [UUID: UUID] = [:]
@@ -50,8 +55,8 @@ final class TopicRecommendationStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([RecommendationTopic].self, from: data) {
+        let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([RecommendationTopic].self, from: $0) }
+        if let saved {
             topics = saved
         } else {
             topics = [
@@ -60,13 +65,19 @@ final class TopicRecommendationStore {
                 String(localized: "topics.photography")
             ].map { RecommendationTopic(name: $0) }
         }
-        if !defaults.bool(forKey: talksKey) {
+        if saved == nil || !defaults.bool(forKey: talksIdentityKey) {
             let name = String(localized: "discovery.talks")
-            if !topics.contains(where: { $0.name == name }) {
-                topics.insert(RecommendationTopic(name: name, steering: String(localized: "discovery.talks.prompt")), at: 0)
+            // Original installs stored only the localized title, including after a locale change.
+            let shippedNames = [name, "Talks & roundtables", "演讲与圆桌访谈"]
+            if let i = topics.firstIndex(where: { shippedNames.contains($0.name) }) {
+                topics[i].builtIn = .talks
+            } else if saved == nil || !defaults.bool(forKey: talksKey) {
+                topics.insert(RecommendationTopic(name: name, steering: String(localized: "discovery.talks.prompt"),
+                                                  builtIn: .talks), at: 0)
             }
             save()
             defaults.set(true, forKey: talksKey)
+            defaults.set(true, forKey: talksIdentityKey)
         }
     }
 
@@ -112,6 +123,7 @@ final class TopicRecommendationStore {
         pending[id] = nil
         errors[id] = nil
         topics[i].name = name
+        topics[i].builtIn = nil
         topics[i].results = []
         topics[i].refreshedAt = nil
         topics[i].rankedBy = nil
@@ -140,7 +152,7 @@ final class TopicRecommendationStore {
             guard !results.isEmpty else { throw TopicRecommendationError.noCandidates }
             topics[i].results = results
             topics[i].refreshedAt = Date()
-            topics[i].rankedBy = topic.model
+            topics[i].rankedBy = results.allSatisfy { $0.searchQuery == nil } ? topic.model : nil
             save()
         } catch {
             guard pending[id] == request, !Task.isCancelled, !(error is CancellationError) else { return nil }

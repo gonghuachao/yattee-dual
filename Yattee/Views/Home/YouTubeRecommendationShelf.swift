@@ -15,7 +15,7 @@ struct YouTubeRecommendation: Codable, Identifiable, Equatable, Sendable {
     var publishedText: String?
     var viewLabel: String?
 
-    static let pageSize = 50
+    static let pageSize = 150
 
     static func decode(_ data: Data, maxBytes: Int = 220_000) -> [Self] {
         guard data.count <= maxBytes, let rows = try? JSONDecoder().decode([Self].self, from: data) else { return [] }
@@ -98,8 +98,8 @@ final class YouTubeRecommendationStore {
         self.fromSafari = fromSafari
         revealAfterImport = fromSafari
         defaults.set(fromSafari, forKey: Self.safariKey)
-        rows = fromSafari ? Array(imported.prefix(28)) : imported
-        safariRemainder = fromSafari ? Array(imported.dropFirst(28)) : []
+        rows = Array(imported.prefix(YouTubeRecommendation.pageSize))
+        safariRemainder = fromSafari ? Array(imported.dropFirst(YouTubeRecommendation.pageSize)) : []
         persistRows()
         return true
     }
@@ -108,7 +108,7 @@ final class YouTubeRecommendationStore {
         let incoming = YouTubeRecommendation.decode(data)
         // A partially hydrated Home should never evict a fuller saved page.
         guard !incoming.isEmpty, incoming.count >= min(rows.count, 12) else { return false }
-        if !fromSafari, rows.count > 28, incoming.count < rows.count,
+        if !fromSafari, incoming.count < rows.count,
            rows.prefix(incoming.count).map(\.id) == incoming.map(\.id) {
             // The fresh page has the same beginning. Keep previously loaded continuations.
             rows.replaceSubrange(0..<incoming.count, with: incoming)
@@ -365,7 +365,7 @@ struct YouTubeRecommendationShelf: View {
                     } label: {
                         HStack {
                             if pageRequest != nil { ProgressView().controlSize(.small) }
-                            Text("home.youtube.load50")
+                            Text("home.youtube.loadMore \(YouTubeRecommendation.pageSize)")
                         }.frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -399,7 +399,7 @@ struct YouTubeRecommendationShelf: View {
                         refreshFailed = manual
                     }
                 } else {
-                    let data = await feed.fetch(interactive: false)
+                    let data = await feed.fetch(interactive: false, excluding: store.memory.suppressed(), watched: environment.dataManager.watchedYouTubeIDs(among:))
                     guard !Task.isCancelled, revision == store.revision, !environment.settingsManager.incognitoModeEnabled else { return }
                     let updated = data.map { store.refresh(with: $0, feed: feed) } ?? false
                     refreshFailed = manual && !updated
@@ -453,7 +453,7 @@ struct YouTubeRecommendationShelf: View {
                     openSafari()
                 }
             }) {
-                YouTubeFeedConnection { data, feed in
+                YouTubeFeedConnection(excluded: store.memory.suppressed(), watched: environment.dataManager.watchedYouTubeIDs(among:)) { data, feed in
                     if !environment.settingsManager.incognitoModeEnabled {
                         _ = navigation.youtubeRecommendations.replace(with: data, feed: feed)
                         refreshFailed = false
@@ -490,6 +490,8 @@ struct YouTubeRecommendationShelf: View {
 private struct YouTubeFeedConnection: View {
     @State private var feed = YouTubeHomeFeed()
     @Environment(\.dismiss) private var dismiss
+    let excluded: Set<String>
+    let watched: (Set<String>) -> Set<String>
     let connected: (Data, YouTubeHomeFeed) -> Void
     let useSafari: () -> Void
     var body: some View {
@@ -502,7 +504,7 @@ private struct YouTubeFeedConnection: View {
                     ToolbarItem(placement: .primaryAction) { Button(String(localized: "home.youtube.import")) { useSafari() } }
                 }
         }.task {
-            if let data = await feed.fetch(interactive: true), !Task.isCancelled { connected(data, feed) }
+            if let data = await feed.fetch(interactive: true, excluding: excluded, watched: watched), !Task.isCancelled { connected(data, feed) }
         }
     }
 }

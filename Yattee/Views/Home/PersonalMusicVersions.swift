@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Observation
 
 struct PersonalMusicVersions: Codable, Hashable, Sendable {
     let track: PersonalMusicTrack
@@ -75,10 +76,16 @@ struct PersonalMusicCandidate: Hashable, Sendable {
             throw URLError(.cannotParseResponse)
         }
         var candidates: [Self] = []
+        var receivedResults = false
         for tab in tabs {
             let sections = nested(tab, "tabRenderer", "content", "sectionListRenderer")["contents"] as? [Object] ?? []
             for section in sections {
-                let rows = nested(section, "musicShelfRenderer")["contents"] as? [Object] ?? []
+                if let messages = nested(section, "itemSectionRenderer")["contents"] as? [Object],
+                   messages.contains(where: { $0["messageRenderer"] != nil }) {
+                    receivedResults = true
+                }
+                guard let rows = nested(section, "musicShelfRenderer")["contents"] as? [Object] else { continue }
+                receivedResults = true
                 for row in rows {
                     guard let columns = nested(row, "musicResponsiveListItemRenderer")["flexColumns"] as? [Object],
                           columns.count >= 2 else { continue }
@@ -109,6 +116,7 @@ struct PersonalMusicCandidate: Hashable, Sendable {
                 }
             }
         }
+        guard receivedResults else { throw URLError(.cannotParseResponse) }
         return candidates
     }
 }
@@ -116,15 +124,37 @@ struct PersonalMusicCandidate: Hashable, Sendable {
 actor PersonalMusicVersionResolver {
     static let shared = PersonalMusicVersionResolver()
     typealias Lookup = @Sendable (PersonalMusicTrack, PersonalMusicCandidate.Kind) async throws -> [PersonalMusicCandidate]
-    private struct Entry: Codable {
-        let versions: PersonalMusicVersions
-        let found: Date
+    enum Result: Sendable {
+        case match(PersonalMusicVersions)
+        case noMatch
+        case unavailable
+
+        var versions: PersonalMusicVersions? {
+            if case .match(let versions) = self { return versions }
+            return nil
+        }
     }
+
+    private struct Entry: Codable {
+        // Positive entries keep the format written by previous app versions.
+        let versions: PersonalMusicVersions?
+        let unmatchedTrack: PersonalMusicTrack?
+        let found: Date
+
+        func result(for track: PersonalMusicTrack, now: Date) -> Result? {
+            let age = now.timeIntervalSince(found)
+            if let versions, versions.track == track, age < 30 * 86400 { return .match(versions) }
+            if unmatchedTrack == track, age < 86400 { return .noMatch }
+            return nil
+        }
+    }
+
     private let cacheURL: URL
     private let lookup: Lookup
     private var entries: [String: Entry]
     private var retryAfter: [PersonalMusicTrack: Date] = [:]
-    private var pending: [PersonalMusicTrack: Task<PersonalMusicVersions?, Never>] = [:]
+    private var pending: [PersonalMusicTrack: Task<Result, Never>] = [:]
+    private var unsaved = 0
 
     init(cacheURL: URL = URL.applicationSupportDirectory.appending(path: "PersonalMusic/versions-v1.json"),
          lookup: @escaping Lookup = { try await PersonalMusicVersionResolver.search($0, $1) }) {
@@ -132,6 +162,20 @@ actor PersonalMusicVersionResolver {
         self.lookup = lookup
         entries = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: cacheURL))) ?? [:]
         entries = entries.filter { Date().timeIntervalSince($0.value.found) < 30 * 86400 }
+    }
+
+    func cachedResults(for tracks: [PersonalMusicTrack]) -> (matches: [String: PersonalMusicVersions], remaining: [PersonalMusicTrack]) {
+        let now = Date()
+        var matches: [String: PersonalMusicVersions] = [:]
+        var remaining: [PersonalMusicTrack] = []
+        for track in tracks {
+            switch entries[track.id]?.result(for: track, now: now) {
+            case .match(let versions): matches[track.id] = versions
+            case .noMatch: break
+            default: remaining.append(track)
+            }
+        }
+        return (matches, remaining)
     }
 
     func versions(forVideo id: String, tracks: [PersonalMusicTrack]) async -> PersonalMusicVersions? {
@@ -145,32 +189,45 @@ actor PersonalMusicVersionResolver {
     }
 
     func versions(for track: PersonalMusicTrack) async -> PersonalMusicVersions? {
-        if let entry = entries[track.id], entry.versions.track == track,
-           Date().timeIntervalSince(entry.found) < 30 * 86400 { return entry.versions }
-        if retryAfter[track].map({ $0 > Date() }) == true { return nil }
-        if let task = pending[track] { return await task.value }
-        let task = Task { await resolve(track) }
-        pending[track] = task
-        let result = await task.value
-        pending[track] = nil
-        return result
+        let result = await result(for: track)
+        save()
+        return result.versions
     }
 
-    private func resolve(_ track: PersonalMusicTrack) async -> PersonalMusicVersions? {
+    func result(for track: PersonalMusicTrack, retry: Bool = false) async -> Result {
+        if let cached = entries[track.id]?.result(for: track, now: Date()) { return cached }
+        if let task = pending[track] { return await task.value }
+        if !retry, retryAfter[track].map({ $0 > Date() }) == true { return .unavailable }
+        let task = Task { await resolve(track) }
+        pending[track] = task
+        return await task.value
+    }
+
+    private func resolve(_ track: PersonalMusicTrack) async -> Result {
+        defer { pending[track] = nil }
         do {
             let videos = try await lookup(track, .video)
             let songs = track.videoID == nil || videos.isEmpty ? [] : try await lookup(track, .song)
-            guard let versions = PersonalMusicCandidate.pair(for: track, songs: songs, videos: videos) else {
-                retryAfter[track] = Date().addingTimeInterval(3600)
-                return nil
-            }
-            entries[track.id] = Entry(versions: versions, found: Date())
-            try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(entries).write(to: cacheURL, options: .atomic)
-            return versions
+            let versions = PersonalMusicCandidate.pair(for: track, songs: songs, videos: videos)
+            entries[track.id] = Entry(versions: versions, unmatchedTrack: versions == nil ? track : nil, found: Date())
+            retryAfter[track] = nil
+            unsaved += 1
+            if unsaved >= 12 { save() }
+            return versions.map(Result.match) ?? .noMatch
         } catch {
             retryAfter[track] = Date().addingTimeInterval(30)
-            return nil
+            return .unavailable
+        }
+    }
+
+    func save() {
+        guard unsaved > 0 else { return }
+        do {
+            try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(entries).write(to: cacheURL, options: .atomic)
+            unsaved = 0
+        } catch {
+            // In-memory results remain available. A later save retries the write.
         }
     }
 
@@ -189,5 +246,46 @@ actor PersonalMusicVersionResolver {
             throw URLError(.badServerResponse)
         }
         return try PersonalMusicCandidate.parse(data)
+    }
+}
+
+/// Publishes the cache before scheduling any searches. Leaving the filter stops further scheduling.
+@MainActor @Observable final class PersonalMusicVideoFilter {
+    private(set) var matches: [String: PersonalMusicVersions] = [:]
+    private(set) var checked = 0
+    private(set) var isChecking = false
+    private(set) var interrupted = false
+
+    func scan(_ tracks: [PersonalMusicTrack], using resolver: PersonalMusicVersionResolver = .shared, retry: Bool = false) async {
+        isChecking = true
+        interrupted = false
+        let cached = await resolver.cachedResults(for: tracks)
+        guard !Task.isCancelled else { return }
+        matches = cached.matches
+        checked = tracks.count - cached.remaining.count
+        var remaining = cached.remaining.makeIterator()
+
+        await withTaskGroup(of: PersonalMusicVersionResolver.Result.self) { group in
+            @MainActor func scheduleNext() {
+                guard !Task.isCancelled, !interrupted, let track = remaining.next() else { return }
+                _ = group.addTaskUnlessCancelled { await resolver.result(for: track, retry: retry) }
+            }
+            for _ in 0..<3 { scheduleNext() }
+            while let result = await group.next() {
+                guard !Task.isCancelled else { break }
+                switch result {
+                case .match(let versions):
+                    matches[versions.track.id] = versions
+                    checked += 1
+                case .noMatch:
+                    checked += 1
+                case .unavailable:
+                    interrupted = true
+                }
+                scheduleNext()
+            }
+        }
+        if !Task.isCancelled { isChecking = false }
+        await resolver.save()
     }
 }

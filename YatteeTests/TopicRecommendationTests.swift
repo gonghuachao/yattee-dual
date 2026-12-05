@@ -105,6 +105,85 @@ struct TopicRecommendationTests {
         #expect(results.first?.reason == "演示人像布光")
     }
 
+    @Test func talksWithoutAKeyInterleavesGroundedResultsAndHonorsExclusions() async throws {
+        var topic = RecommendationTopic(name: "Talks", builtIn: .talks)
+        topic.results = [.init(video: first, reason: "prior")]
+        let hidden = "TalkVideo99"
+        var queries = [String]()
+        let rows = try await TopicRecommendations.load(topic: topic, language: "zh", excluded: [hidden], search: { query in
+            queries.append(query)
+            if queries.count == 3 { throw TopicRecommendationError.searchFailed }
+            let numbered = (0..<8).map { i in
+                Video.metadataUnavailable(for: String(format: "TalkVideo%02d", queries.count * 10 + i), title: query)
+            }
+            return [first, second, second, .metadataUnavailable(for: hidden, title: "hidden"), .metadataPlaceholder(for: "invalid")] + numbered
+        }, ask: { _, _, _ in throw TopicRecommendationError.missingKey })
+
+        #expect(queries.contains("一席 演讲"))
+        #expect(queries.contains("TED Talks"))
+        #expect(rows.count == 12)
+        #expect(Set(rows.map(\.id)).count == rows.count)
+        #expect(!rows.contains { [hidden, first.id.videoID, "invalid"].contains($0.id.videoID) })
+        #expect(rows[0].video == second)
+        #expect(rows[1...3].map(\.searchQuery) == [queries[0], queries[1], queries[3]])
+    }
+
+    @Test func talksRecoversFromMalformedRankingButRespectsCancellation() async throws {
+        let topic = RecommendationTopic(name: "Talks", builtIn: .talks)
+        let rows = try await TopicRecommendations.load(topic: topic, language: "en", search: { _ in [first] },
+            ask: { stage, _, _ in
+                if case .plan = stage { return Data(#"{"queries":["planned"]}"#.utf8) }
+                return Data(#"{"choices":[{"id":"Invented099","reason":"invented"}]}"#.utf8)
+            })
+        #expect(rows.map(\.video) == [first])
+        #expect(rows.first?.searchQuery != nil)
+
+        var calls = 0
+        await #expect(throws: CancellationError.self) {
+            try await TopicRecommendations.load(topic: topic, language: "en", search: { _ in
+                calls += 1
+                throw CancellationError()
+            }, ask: { _, _, _ in throw TopicRecommendationError.serviceUnavailable })
+        }
+        #expect(calls == 1)
+        await #expect(throws: TopicRecommendationError.missingKey) {
+            try await TopicRecommendations.load(topic: RecommendationTopic(name: "Birding"), language: "en",
+                search: { _ in Issue.record("Unexpected search"); return [] },
+                ask: { _, _, _ in throw TopicRecommendationError.missingKey })
+        }
+    }
+
+    @Test func legacyChineseTalksKeepsItsIDAndCachedSearchSurvivesAnEmptyRefresh() async throws {
+        let suite = "LegacyTalks." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var legacy = RecommendationTopic(name: "演讲与圆桌访谈")
+        legacy.results = [.init(video: first, reason: "original")]
+        legacy.rankedBy = .opus
+        defaults.set(try JSONEncoder().encode([legacy]), forKey: "youtube.recommendationTopics.v1")
+        defaults.set(true, forKey: "discovery.addedTalksTopic.v1")
+
+        let store = TopicRecommendationStore(defaults: defaults)
+        let migrated = try #require(store.topics.first)
+        #expect(store.topics.count == 1)
+        #expect(migrated.isTalks && migrated.id == legacy.id)
+        #expect(migrated.results == legacy.results && migrated.rankedBy == .opus)
+        for _ in 0..<2 {
+            await store.refresh(legacy.id) { topic in
+                try await TopicRecommendations.load(topic: topic, language: "en", search: { _ in [second] },
+                    ask: { _, _, _ in throw TopicRecommendationError.missingKey })
+            }
+        }
+        let reopened = TopicRecommendationStore(defaults: defaults)
+        let saved = try #require(reopened.topics.first)
+        #expect(saved.id == legacy.id && saved.isTalks)
+        #expect(saved.results.map(\.video) == [second])
+        #expect(saved.results.first?.searchQuery != nil && saved.rankedBy == nil)
+        #expect(store.errors[legacy.id] == TopicRecommendationError.noCandidates.localizedDescription)
+        reopened.rename(legacy.id, to: "Gardening")
+        #expect(!TopicRecommendationStore(defaults: defaults).topics.contains(where: \.isTalks))
+    }
+
     @Test func preservesLastSuccessAfterFailureAndIgnoresObsoleteResponse() async throws {
         let suite = "TopicRecommendationTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

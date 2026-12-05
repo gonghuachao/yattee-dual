@@ -232,11 +232,12 @@ struct SafariPlaylistDraft: Identifiable {
 struct RecommendationQueue {
     let videos: [Video]
     var sourceLabel: String?
+    var queueSource: QueueSource?
 
     @MainActor func start(in app: AppEnvironment) {
         for video in videos { app.instancesManager.prepareTopicPlayback(for: video) }
         app.playerService.state.queueMode = .normal
-        app.queueManager.playFromList(videos: videos, index: 0, queueSource: nil, sourceLabel: sourceLabel)
+        app.queueManager.playFromList(videos: videos, index: 0, queueSource: queueSource, sourceLabel: sourceLabel)
     }
 }
 

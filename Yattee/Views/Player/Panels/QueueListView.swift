@@ -34,7 +34,8 @@ enum QueuePlaybackActions {
                 video: currentVideo,
                 stream: playerState.currentStream,
                 audioStream: playerState.currentAudioStream,
-                startTime: playerState.currentTime
+                startTime: playerState.currentTime,
+                queueSource: playerService.currentMusicVideoSource
             )
             playerState.pushToHistory(currentItem)
         }
@@ -58,7 +59,8 @@ enum QueuePlaybackActions {
                 video: queuedVideo.video,
                 fallbackStream: queuedVideo.stream,
                 fallbackAudioStream: queuedVideo.audioStream,
-                startTime: 0
+                startTime: 0,
+                showMusicVideo: queuedVideo.queueSource == .officialMusicVideos
             )
         }
     }
@@ -76,14 +78,14 @@ enum QueuePlaybackActions {
 
         // Push current video to front of queue
         if let currentVideo = playerState.currentVideo {
-            playerState.insertNext(currentVideo, stream: playerState.currentStream, audioStream: playerState.currentAudioStream)
+            playerState.insertNext(currentVideo, stream: playerState.currentStream, audioStream: playerState.currentAudioStream, queueSource: playerService.currentMusicVideoSource)
         }
 
         // Push all items after this in history to front of queue (in reverse order)
         // so they become "up next" in correct order
         let itemsAfter = Array(history[(index + 1)...])
         for item in itemsAfter.reversed() {
-            playerState.insertNext(item.video, stream: item.stream, audioStream: item.audioStream, captions: item.captions)
+            playerState.insertNext(item.video, stream: item.stream, audioStream: item.audioStream, captions: item.captions, queueSource: item.queueSource)
         }
 
         // Remove this item and all after it from history
@@ -98,7 +100,8 @@ enum QueuePlaybackActions {
                 video: historyItem.video,
                 fallbackStream: historyItem.stream,
                 fallbackAudioStream: historyItem.audioStream,
-                startTime: historyItem.startTime
+                startTime: historyItem.startTime,
+                showMusicVideo: historyItem.queueSource == .officialMusicVideos
             )
         }
     }

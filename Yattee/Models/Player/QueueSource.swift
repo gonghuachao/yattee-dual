@@ -24,6 +24,9 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
     /// Manually added individual videos (no continuation).
     case manual
 
+    /// Verified official music videos selected in the personal library.
+    case officialMusicVideos
+
     /// Videos from a media browser folder (WebDAV/SMB/local folder).
     /// Folder contents are loaded upfront, so no continuation is needed.
     case mediaBrowser(sourceID: UUID, folderPath: String)
@@ -36,7 +39,7 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
              .search(_, let continuation),
              .subscriptions(let continuation):
             return continuation != nil
-        case .manual, .mediaBrowser:
+        case .manual, .officialMusicVideos, .mediaBrowser:
             return false
         }
     }
@@ -49,7 +52,7 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
              .search(_, let continuation),
              .subscriptions(let continuation):
             return continuation
-        case .manual, .mediaBrowser:
+        case .manual, .officialMusicVideos, .mediaBrowser:
             return nil
         }
     }
@@ -65,8 +68,8 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
             return .search(query: query, continuation: newContinuation)
         case .subscriptions:
             return .subscriptions(continuation: newContinuation)
-        case .manual:
-            return .manual
+        case .manual, .officialMusicVideos:
+            return self
         case .mediaBrowser:
             return self // No continuation for media browser
         }
@@ -81,7 +84,7 @@ enum QueueSource: Codable, Equatable, Hashable, Sendable {
         case .playlist, .search, .subscriptions:
             // Playlists, search, and subscriptions are YouTube content
             return .global(provider: ContentSource.youtubeProvider)
-        case .manual, .mediaBrowser:
+        case .manual, .officialMusicVideos, .mediaBrowser:
             return nil
         }
     }

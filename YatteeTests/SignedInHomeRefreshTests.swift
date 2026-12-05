@@ -25,14 +25,16 @@ struct SignedInHomeRefreshTests {
 
     @Test func repeatedHomeCanReadBeyondExistingAndWatchedVideos() async throws {
         let feed = YouTubeHomeFeed()
-        let cards = (0..<90).map { "<a href='/watch?v=\(String(format: "%011d", $0))'>Video \($0)</a>" }.joined()
+        let ids = (0..<330).map { String(format: "%011d", $0) }
+        let cards = ids.map { "<a href='/watch?v=\($0)'>Video \($0)</a>" }.joined()
         feed.web.loadHTMLString("<script>window.ytcfg={get:()=>true}</script>" + cards, baseURL: URL(string: "https://www.youtube.com/"))
-        _ = await feed.collect(interactive: true)
-        let ids = (0..<90).map { String(format: "%011d", $0) }
-        let watched = Set(ids[28..<38])
-        let page = await feed.nextPage(excluding: Set(ids.prefix(28)), watched: { $0.intersection(watched) })
+        let watched = Set(ids[10..<20] + ids[170..<180])
+        let data = await feed.collect(interactive: true, excluding: Set(ids.prefix(10)), watched: { $0.intersection(watched) })
+        let first = YouTubeRecommendation.decode(try #require(data))
+        #expect(first.map(\.id) == Array(ids[20..<170]))
+        let page = await feed.nextPage(excluding: Set(ids.prefix(170)), watched: { $0.intersection(watched) })
         guard case let .added(rows) = page else { Issue.record("Expected unseen recommendations"); return }
-        #expect(rows.map(\.id) == Array(ids[38..<88]))
+        #expect(rows.map(\.id) == Array(ids[180..<330]))
     }
 
     @Test func directHomeCardHasASourceWithoutAccountSetup() throws {
@@ -55,14 +57,14 @@ struct SignedInHomeRefreshTests {
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = YouTubeRecommendationStore(defaults: defaults)
-        let rows = (0..<33).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Sample") }
-        _ = store.replace(with: try JSONEncoder().encode(Array(rows.prefix(30))), fromSafari: true)
+        let rows = (0..<155).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Sample") }
+        _ = store.replace(with: try JSONEncoder().encode(Array(rows.prefix(152))), fromSafari: true)
         store.requestSafariPage(prepend: true)
-        #expect(store.rows == Array(rows[28..<30]) + Array(rows.prefix(28)))
+        #expect(store.rows == Array(rows[150..<152]) + Array(rows.prefix(150)))
         store.requestSafariPage(prepend: true)
         #expect(store.awaitingSafariPage)
         _ = store.replace(with: try JSONEncoder().encode(rows), fromSafari: true)
-        #expect(store.rows == Array(rows.suffix(3)) + Array(rows[28..<30]) + Array(rows.prefix(28)))
+        #expect(store.rows == Array(rows.suffix(3)) + Array(rows[150..<152]) + Array(rows.prefix(150)))
         store.requestSafariPage(prepend: true)
         _ = store.replace(with: try JSONEncoder().encode(rows), fromSafari: true)
         #expect(store.lastAppendCount == 0)
@@ -97,14 +99,14 @@ struct SignedInHomeRefreshTests {
                     document.querySelector('main').appendChild(a);
                 }
             }
-            show(0,2); window.addEventListener('scroll', () => show(2,28), {once:true});
+            show(0,2); window.addEventListener('scroll', () => show(2,150), {once:true});
             </script>
             """, baseURL: URL(string: "https://www.youtube.com/"))
         let first = await feed.collect(interactive: false)
         let data = try #require(first)
         #expect(store.refresh(with: data))
         let saved = store.rows
-        try #require(saved.count == 28)
+        try #require(saved.count == 150)
         let partial = try JSONEncoder().encode(Array(saved.prefix(2)))
         for _ in 0..<3 {
             #expect(!store.refresh(with: partial))
@@ -115,12 +117,12 @@ struct SignedInHomeRefreshTests {
         #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
         #expect(store.rows == replacement)
 
-        let next = (28..<78).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
+        let next = (150..<300).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
         store.append(next)
         #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
         #expect(YouTubeRecommendationStore(defaults: defaults).rows == replacement + next)
     }
-    @Test func repeatedScrollingAppendsFiftyUnseenCardsThenTheRemainingCards() async throws {
+    @Test func repeatedScrollingCollectsTwoFullPagesOf150AndAnAccuratePartialPage() async throws {
         let feed = YouTubeHomeFeed()
         feed.web.loadHTMLString("""
             <meta name="viewport" content="width=device-width">
@@ -136,7 +138,7 @@ struct SignedInHomeRefreshTests {
             function mount(start, end) {
                 const main = document.querySelector('main');
                 main.replaceChildren();
-                for (let i = start; i < Math.min(end, 132); i++) {
+                for (let i = start; i < Math.min(end, 304); i++) {
                     const a = document.createElement('a');
                     a.href = '/watch?v=' + id(i);
                     a.textContent = 'Video '+i;
@@ -150,7 +152,7 @@ struct SignedInHomeRefreshTests {
                 if (current <= screen) return;
                 screen = current;
                 const start = 28 + (screen-1)*20;
-                if (start >= 132) return;
+                if (start >= 304) return;
                 // A virtual grid can recycle the first rows of a continuation before
                 // the next native poll, e.g. as thumbnail heights settle on iPad.
                 mount(start-1, start+10);
@@ -161,14 +163,14 @@ struct SignedInHomeRefreshTests {
 
         let initialData = await feed.collect(interactive: false)
         var rows = YouTubeRecommendation.decode(try #require(initialData))
-        try #require(rows.count == 28)
-        for size in [50, 50, 4] {
+        try #require(rows.count == 150)
+        for size in [150, 4] {
             let next = await feed.nextPage(excluding: Set(rows.map(\.id)))
             guard case let .added(page) = next else { Issue.record("Expected another page"); return }
             #expect(page.count == size)
             rows += page
         }
-        #expect(rows.map(\.id) == (0..<132).map { String(format: "%011d", $0) })
+        #expect(rows.map(\.id) == (0..<304).map { String(format: "%011d", $0) })
         _ = try await feed.web.evaluateJavaScript("window.ytcfg.get = () => false; true")
         let signedOut = await feed.nextPage(excluding: Set(rows.map(\.id)))
         guard case .unavailable = signedOut else { Issue.record("Expected signed-out result"); return }
@@ -188,7 +190,7 @@ struct SignedInHomeRefreshTests {
                 if (!window.started && window.scrollY > 2000) {
                     window.started = true;
                     setTimeout(() => {
-                        for(let i=1;i<=50;i++) {
+                        for(let i=1;i<=150;i++) {
                             const a = document.createElement('a');
                             a.href = '/watch?v='+String(i).padStart(11,'0');
                             a.textContent = 'Video '+i;
@@ -199,11 +201,9 @@ struct SignedInHomeRefreshTests {
             });
             </script>
             """, baseURL: URL(string: "https://m.youtube.com/"))
-        // Wait for WKWebView to commit this document before asking for a continuation.
-        _ = await feed.collect(interactive: true)
-        let result = await feed.nextPage(excluding: ["00000000000"])
-        guard case let .added(rows) = result else { Issue.record("Missed delayed mobile page"); return }
-        #expect(rows.count == 50)
+        let result = await feed.collect(interactive: false, excluding: ["00000000000"])
+        let rows = YouTubeRecommendation.decode(try #require(result))
+        #expect(rows.count == 150)
         #expect(rows.first?.id == "00000000001")
     }
 
@@ -211,20 +211,19 @@ struct SignedInHomeRefreshTests {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let all = (0..<170).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
+        let all = (0..<470).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
         let store = YouTubeRecommendationStore(defaults: defaults)
-        #expect(store.replace(with: try JSONEncoder().encode(Array(all.prefix(100))), fromSafari: true))
-        #expect(store.rows == Array(all.prefix(28)))
-        store.requestSafariPage()
-        #expect(store.rows == Array(all.prefix(78)))
+        #expect(store.replace(with: try JSONEncoder().encode(Array(all.prefix(300))), fromSafari: true))
+        #expect(store.rows == Array(all.prefix(150)))
         let restored = YouTubeRecommendationStore(defaults: defaults)
         restored.requestSafariPage()
-        #expect(restored.rows == Array(all.prefix(100)))
+        #expect(restored.rows == Array(all.prefix(300)))
         restored.requestSafariPage()
         #expect(restored.awaitingSafariPage)
-        let overlapping = Array(all.dropFirst(80))
+        let overlapping = Array(all.dropFirst(280))
         #expect(restored.replace(with: try JSONEncoder().encode(overlapping), fromSafari: true))
-        #expect(restored.rows == Array(all.prefix(150)))
+        #expect(restored.lastAppendCount == 150)
+        #expect(restored.rows == Array(all.prefix(450)))
         #expect(!restored.awaitingSafariPage)
         restored.requestSafariPage()
         #expect(restored.rows == all)

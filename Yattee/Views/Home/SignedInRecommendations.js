@@ -10,7 +10,7 @@
         delete window[key];
         return loggedIn === false ? "signed-out" : undefined;
     }
-    const requested = typeof pageSize === "undefined" ? 28 : pageSize;
+    const requested = typeof pageSize === "undefined" ? 150 : pageSize;
     const observe = typeof excludedIDs !== "undefined" && typeof MutationObserver !== "undefined";
     const state = window[key] ?? {rows: new Map()};
     const rows = state.rows;

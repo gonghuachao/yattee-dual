@@ -36,7 +36,7 @@ class ShareViewController: UIViewController {
             provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { [weak self] item, _ in
                 let page = (item as? [String: Any])?[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any]
                 let sharedURL = (page?["url"] as? String).flatMap(URL.init(string:))
-                let rows = (page?["rows"] as? [[String: String]])?.prefix(160).compactMap { row -> SharedRecommendation? in
+                let rows = (page?["rows"] as? [[String: String]])?.prefix(300).compactMap { row -> SharedRecommendation? in
                     guard let id = row["id"], id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
                           let title = row["title"], !title.isEmpty else { return nil }
                     return SharedRecommendation(id: id, title: String(title.prefix(140)),
@@ -58,7 +58,12 @@ class ShareViewController: UIViewController {
     }
 
     private func sendRows(_ rows: [SharedRecommendation], host: String) {
-        guard let data = try? JSONEncoder().encode(rows), data.count <= 220_000 else {
+        // Safari may expose two pages at once. Keep the URL handoff bounded for long titles.
+        var encoded = try? JSONEncoder().encode(rows)
+        if host == "recommended-home", (encoded?.count ?? 0) > 220_000 {
+            encoded = try? JSONEncoder().encode(Array(rows.prefix(150)))
+        }
+        guard let data = encoded, data.count <= 220_000 else {
             showSelectionTooLarge()
             return
         }

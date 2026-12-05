@@ -10,7 +10,7 @@ import SwiftUI
 
 struct HomeTopicRecommendations: View {
     let app: AppEnvironment
-    @State private var watched = Set<String>()
+    @State private var excluded = Set<String>()
     @State private var hasKey = false
     @State private var enteringKey = false
     @State private var topicAwaitingKey: UUID?
@@ -22,17 +22,17 @@ struct HomeTopicRecommendations: View {
     private var store: TopicRecommendationStore { app.navigationCoordinator.topicRecommendations }
 
     var body: some View {
-        let previews = store.homePreviews(excluding: watched)
+        let previews = store.homePreviews(excluding: excluded)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("topics.home.title").font(.headline)
                 Spacer()
-                if store.refreshingHome { ProgressView().controlSize(.small) }
                 Button {
                     if hasKey { Task { await store.refreshHome(in: app, language: locale.identifier) } }
                     else { enteringKey = true }
                 } label: {
-                    if hasKey { Label("topics.home.refresh", systemImage: "arrow.clockwise") }
+                    if store.refreshingHome { Text("topics.updating") }
+                    else if hasKey { Text("topics.home.refresh") }
                     else { Label("captions.sonnet.key", systemImage: "key") }
                 }
                 .disabled(store.refreshingHome)
@@ -56,18 +56,22 @@ struct HomeTopicRecommendations: View {
                     Button {
                         app.navigationCoordinator.router.select(.recommendationTopic(group.topic.id))
                     } label: {
-                        Label(group.topic.name, systemImage: "slider.horizontal.3").font(.subheadline.bold())
+                        Text(verbatim: group.topic.name).font(.subheadline.bold())
                     }
                     Spacer()
-                    if store.pending[group.topic.id] != nil { ProgressView().controlSize(.small) }
                     Button {
-                        if hasKey {
+                        if hasKey || group.topic.isTalks {
                             Task { await store.refresh(group.topic.id, in: app, language: locale.identifier) }
                         } else {
                             topicAwaitingKey = group.topic.id
                             enteringKey = true
                         }
-                    } label: { Label("topics.nextBatch", systemImage: "arrow.clockwise") }
+                    } label: {
+                        Text(store.pending[group.topic.id] == nil ? LocalizedStringKey("topics.nextBatch") : LocalizedStringKey("topics.updating"))
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityHint(Text(verbatim: group.topic.name))
                     .disabled(store.pending[group.topic.id] != nil || store.refreshingHome)
                     .accessibilityIdentifier("home.topics.refresh." + group.topic.id.uuidString)
                 }
@@ -114,9 +118,9 @@ struct HomeTopicRecommendations: View {
             }
         }
         .padding(.horizontal).padding(.bottom)
-        .onAppear { loadOnFirstVisit() }
+        .onAppear { updateHomeState() }
         .onChange(of: phase) { _, newPhase in
-            if newPhase == .active { loadOnFirstVisit() }
+            if newPhase == .active { updateHomeState() }
         }
         .alert(String(localized: "captions.sonnet.key"), isPresented: $enteringKey) {
             SecureField(String(localized: "captions.sonnet.key"), text: $keyDraft).autocorrectionDisabled()
@@ -136,16 +140,21 @@ struct HomeTopicRecommendations: View {
                 topicAwaitingKey = nil
             }
         }
-        .onChange(of: store.topics.flatMap { $0.results.map { $0.video.id.videoID } }, initial: true) { _, ids in
-            watched = app.dataManager.watchedYouTubeIDs(among: Set(ids))
+        .onChange(of: store.topics.flatMap { $0.results.map { $0.video.id.videoID } }) { updateExclusions() }
+        .onChange(of: app.navigationCoordinator.isPlayerExpanded) {
+            if !app.navigationCoordinator.isPlayerExpanded { updateExclusions() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .watchHistoryDidChange)) { _ in
-            watched = app.dataManager.watchedYouTubeIDs(among: Set(store.topics.flatMap { $0.results.map { $0.video.id.videoID } }))
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .watchHistoryDidChange)) { _ in updateExclusions() }
     }
-    private func loadOnFirstVisit() {
-        hasKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account)?.isEmpty == false
 
+    private func updateExclusions() {
+        let ids = Set(store.topics.flatMap { $0.results.map { $0.video.id.videoID } })
+        excluded = app.dataManager.watchedYouTubeIDs(among: ids).union(app.navigationCoordinator.youtubeRecommendations.memory.suppressed())
+    }
+
+    private func updateHomeState() {
+        hasKey = SonnetSubtitleTranslation.store.value(forKey: SonnetSubtitleTranslation.account)?.isEmpty == false
+        updateExclusions()
     }
 }
 #endif
