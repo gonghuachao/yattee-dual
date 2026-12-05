@@ -34,12 +34,12 @@ final class YouTubeHomeFeed {
         case added([YouTubeRecommendation]), duplicates, timedOut, unavailable
     }
 
-    func nextPage(excluding ids: Set<String>, continueLoading: () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    func nextPage(excluding ids: Set<String>, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         if web.url == nil { openHome() }
         return await read(upTo: YouTubeRecommendation.pageSize, excluding: ids, interactive: false, continueLoading: continueLoading, watched: watched)
     }
 
-    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool, continueLoading: () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    private func read(upTo limit: Int, excluding ids: Set<String>, interactive: Bool, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
         guard let reader = Self.reader else { return .unavailable }
         var seen = ids
         var rows: [YouTubeRecommendation] = []

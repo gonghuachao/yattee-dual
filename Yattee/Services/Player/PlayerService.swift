@@ -685,7 +685,7 @@ final class PlayerService {
                 recommendationPrefetch = Task(priority: .utility) { @MainActor [weak self] in
                     do { try await Task.sleep(for: .seconds(8)) } catch { return }
                     guard let self else { return }
-                    func eligible() -> Bool {
+                    @MainActor func eligible() -> Bool {
                         self.playbackGeneration == generation && self.state.playbackState == .playing
                             && self.navigationCoordinator?.isPlayerExpanded == true
                             && self.settingsManager?.incognitoModeEnabled == false

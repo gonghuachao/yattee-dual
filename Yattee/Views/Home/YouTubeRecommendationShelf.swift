@@ -121,7 +121,7 @@ final class YouTubeRecommendationStore {
         return replace(with: data, feed: feed)
     }
 
-    func preparePlaybackPage(order: ([YouTubeRecommendation]) -> [YouTubeRecommendation], watched: (Set<String>) -> Set<String>, stillEligible: () -> Bool) async {
+    func preparePlaybackPage(order: ([YouTubeRecommendation]) -> [YouTubeRecommendation], watched: (Set<String>) -> Set<String>, stillEligible: @MainActor () -> Bool) async {
         guard !rows.isEmpty, !fromSafari, pendingPlaybackPage.isEmpty, stillEligible() else { return }
         let startRevision = revision
         let source = YouTubeHomeFeed()
