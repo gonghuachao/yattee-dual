@@ -162,6 +162,11 @@ final class YouTubeRecommendationStore {
             self.persistRows()
         }
         guard !Task.isCancelled, expectedRevision == revision, !fromSafari else { return .unavailable }
+        // Once a document is exhausted, the next request can ask YouTube for a fresh Home.
+        switch result {
+        case .added: break
+        case .duplicates, .unavailable, .timedOut: feed = nil
+        }
         return result
     }
 
