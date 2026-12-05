@@ -1210,10 +1210,10 @@ final class PlayerService {
         fallbackAudioStream: Stream? = nil,
         startTime: TimeInterval? = nil,
         forceStartTime: Bool = false,
-        showMusicVideo: Bool? = nil
+        showMusicVideo: Bool = false
     ) async {
-        if let showMusicVideo { explicitMusicVideoID = showMusicVideo ? video.id : nil }
-        let refreshStreams = showMusicVideo == true && fallbackStream?.isAudioOnly == true && fallbackStream?.url.isFileURL == false
+        explicitMusicVideoID = showMusicVideo ? video.id : nil
+        let refreshStreams = showMusicVideo && fallbackStream?.isAudioOnly == true && fallbackStream?.url.isFileURL == false
         let fallbackStream = refreshStreams ? nil : fallbackStream
         let fallbackAudioStream = refreshStreams ? nil : fallbackAudioStream
         // Check if this is a media source video needing on-demand resolution
@@ -1363,7 +1363,7 @@ final class PlayerService {
         }
 
         currentPlayTask = Task {
-            await playPreferringDownloaded(video: video, startTime: startTime, forceStartTime: forceStartTime)
+            await playPreferringDownloaded(video: video, startTime: startTime, forceStartTime: forceStartTime, showMusicVideo: showMusicVideo)
         }
     }
 

@@ -102,17 +102,20 @@
     const batch = JSON.stringify(Array.from(rows.values()).slice(0, requested));
     if (typeof scrollForward === "undefined") return batch;
     let pending = false;
-    if (scrollForward && rows.size < requested) {
+    if (scrollForward && rows.size === 0) {
         const markers = document.querySelectorAll("ytd-continuation-item-renderer, ytm-continuation-item-renderer");
         // Old continuations can remain mounted above the current viewport.
         const next = Array.from(markers).reverse().find(el =>
             el.getClientRects().length && el.getBoundingClientRect().bottom >= 0 &&
             !el.closest?.("[hidden], [aria-hidden='true'], #secondary, ytd-comments"));
-        if (next) {
-            next.scrollIntoView({block: "end"});
-            pending = true;
-        } else {
-            window.scrollBy(0, Math.max(600, window.innerHeight));
+        pending = Boolean(next);
+        // Detached WebKit views can throttle a grid's follow-up layout to one second.
+        // Drain mounted cards and allow that layout before advancing another screen.
+        const now = Date.now();
+        if (state.lastScrollAt == null || now - state.lastScrollAt >= 1200) {
+            state.lastScrollAt = now;
+            if (next) next.scrollIntoView({block: "end"});
+            else window.scrollBy(0, Math.max(600, window.innerHeight));
         }
     }
     return {rows: batch, pending, duplicates};

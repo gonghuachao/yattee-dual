@@ -265,6 +265,7 @@ test("Home collects pages of 150 across recycled grids and retains the last part
         getClientRects: () => [1], closest: () => null, getAttribute: () => null
     });
     let next = 0;
+    let now = 0;
     let links = [];
     let notifyMutation = () => {};
     function mount() {
@@ -275,7 +276,7 @@ test("Home collects pages of 150 across recycled grids and retains the last part
         notifyMutation();
     }
     mount();
-    const context = {URL, location: new URL("https://www.youtube.com/"),
+    const context = {URL, location: new URL("https://www.youtube.com/"), Date: {now: () => now},
         window: {ytcfg: {get: () => true}, innerHeight: 800, scrollBy() { mount(); mount(); }},
         document: {querySelectorAll: selector => selector === "a[href]" ? links : []},
         MutationObserver: class { constructor(callback) { notifyMutation = callback; } observe() {} },
@@ -283,12 +284,14 @@ test("Home collects pages of 150 across recycled grids and retains the last part
     const reader = source("Yattee/Views/Home/SignedInRecommendations.js");
     for (const [start, end] of [[10, 160], [160, 310], [310, 326], [326, 326]]) {
         const output = [];
-        for (let poll = 0; poll < 20 && output.length < 150; poll++) {
+        for (let poll = 0; poll < 100 && output.length < 150; poll++) {
+            now += 400;
             context.pageSize = 150-output.length;
+            const reachedEnd = next === 326;
             const rows = JSON.parse(vm.runInNewContext(reader, context).rows);
             output.push(...rows.map(row => row.id));
             context.excludedIDs.push(...rows.map(row => row.id));
-            if (next === 326 && rows.length === 0) break;
+            if (reachedEnd && rows.length === 0) break;
         }
         assert.deepEqual(output, Array.from({length: end-start}, (_, i) => id(start+i)));
     }
