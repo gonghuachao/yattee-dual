@@ -70,6 +70,7 @@
         }
     }
     collect(home?.richGridRenderer?.contents ?? home?.sectionListRenderer?.contents);
+    let lastCardLink;
     function collectMountedCards() {
         for (const a of document.querySelectorAll("a[href]")) {
             if (!a.getClientRects().length || a.closest("[hidden], [aria-hidden='true'], ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytm-promoted-video-renderer")) continue;
@@ -80,6 +81,7 @@
             const heading = card?.querySelector?.("h3, [role=heading], #video-title, .yt-lockup-metadata-view-model__title");
             const title = [heading?.textContent, a.getAttribute("title"), a.innerText, a.getAttribute("aria-label"), a.querySelector?.("img")?.alt]
                 .map(value => (value || "").trim().replace(/\s+/g, " ")).find(value => value && !/^[\d: ]+$/.test(value));
+            if (id && title) lastCardLink = a;
             add(id, title, mountedMetadata(card));
             if (rows.size === limit) break;
         }
@@ -115,7 +117,16 @@
         if (state.lastScrollAt == null || now - state.lastScrollAt >= 1200) {
             state.lastScrollAt = now;
             if (next) next.scrollIntoView({block: "end"});
-            else window.scrollBy(0, Math.max(600, window.innerHeight));
+            else {
+                let scroller = lastCardLink?.parentElement;
+                while (scroller && scroller !== document.scrollingElement) {
+                    if (scroller.scrollHeight > scroller.clientHeight &&
+                        /^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) break;
+                    scroller = scroller.parentElement;
+                }
+                if (scroller && scroller !== document.scrollingElement) scroller.scrollBy(0, scroller.clientHeight);
+                else window.scrollBy(0, Math.max(600, window.innerHeight));
+            }
         }
     }
     return {rows: batch, pending, duplicates};

@@ -275,7 +275,7 @@ jobs:
           done
 
   iphone-recommendations:
-    if: (inputs.home_download_check == true && inputs.captions_only != true) || inputs.iphone_only == true
+    if: inputs.home_download_check == true || inputs.iphone_only == true
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -297,7 +297,7 @@ jobs:
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult"
             exit 1
           }
-          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '.passedTests >= 6 and .failedTests == 0'
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/iphone-home.xcresult" | jq -e '{passedTests,failedTests} | select(.passedTests >= 6 and .failedTests == 0)'
 
   safari-import:
     if: inputs.iphone_only != true && inputs.playback_only != true && inputs.home_download_check != true

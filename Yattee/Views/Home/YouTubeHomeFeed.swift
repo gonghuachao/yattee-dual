@@ -15,6 +15,37 @@ final class YouTubeHomeFeed {
     private static let reader = Bundle.main.url(forResource: "SignedInRecommendations", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
+    // A detached WKWebView can return the initial grid while never firing the
+    // intersection events that ask YouTube for the rest of Home.
+    private var readerHost: UIView?
+    private var readers = 0
+
+    private func attachReaderIfNeeded() {
+        readers += 1
+        guard web.superview == nil,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                  .first(where: { $0.activationState == .foregroundActive }),
+              let window = scene.keyWindow else { return }
+        let host = UIView(frame: window.bounds)
+        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.accessibilityElementsHidden = true
+        host.isUserInteractionEnabled = false
+        web.frame = host.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(web)
+        window.insertSubview(host, at: 0)
+        readerHost = host
+    }
+
+    private func releaseReader() {
+        readers -= 1
+        if readers == 0, let host = readerHost {
+            if web.superview === host { web.removeFromSuperview() }
+            host.removeFromSuperview()
+            readerHost = nil
+        }
+    }
+
     private func openHome() {
         web.load(URLRequest(url: URL(string: "https://www.youtube.com/")!))
     }
@@ -34,13 +65,15 @@ final class YouTubeHomeFeed {
         case added([YouTubeRecommendation]), duplicates, timedOut, unavailable
     }
 
-    func nextPage(excluding ids: Set<String>, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    func nextPage(excluding ids: Set<String>, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }, onBatch: ([YouTubeRecommendation]) -> Void = { _ in }) async -> Page {
         if web.url == nil { openHome() }
-        return await read(excluding: ids, interactive: false, continueLoading: continueLoading, watched: watched)
+        return await read(excluding: ids, interactive: false, continueLoading: continueLoading, watched: watched, onBatch: onBatch)
     }
 
-    private func read(excluding ids: Set<String>, interactive: Bool, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }) async -> Page {
+    private func read(excluding ids: Set<String>, interactive: Bool, continueLoading: @MainActor () -> Bool = { true }, watched: (Set<String>) -> Set<String> = { _ in [] }, onBatch: ([YouTubeRecommendation]) -> Void = { _ in }) async -> Page {
         guard let reader = Self.reader else { return .unavailable }
+        if !interactive { attachReaderIfNeeded() }
+        defer { if !interactive { releaseReader() } }
         let limit = YouTubeRecommendation.pageSize
         var seen = ids
         var rows: [YouTubeRecommendation] = []
@@ -56,6 +89,7 @@ final class YouTubeHomeFeed {
                                                 "scrollForward": true],
                 in: nil, contentWorld: .page
             )
+            guard !Task.isCancelled, continueLoading() else { return .unavailable }
             if value as? String == "signed-out" {
                 if !interactive || readHome { return .unavailable }
             } else if let status = value as? [String: Any], let json = status["rows"] as? String {
@@ -70,8 +104,10 @@ final class YouTubeHomeFeed {
                 }
                 readHome = true
                 let watchedIDs = batch.isEmpty ? Set<String>() : watched(Set(batch.map(\.id)))
-                for row in batch where seen.insert(row.id).inserted {
-                    if !watchedIDs.contains(row.id) { rows.append(row) }
+                let fresh = batch.filter { seen.insert($0.id).inserted && !watchedIDs.contains($0.id) }
+                if !fresh.isEmpty {
+                    rows.append(contentsOf: fresh)
+                    onBatch(fresh)
                 }
                 if rows.count == limit { break }
             }

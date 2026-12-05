@@ -244,8 +244,8 @@ struct TopicRecommendationsView: View {
     }
 
     private func updateOmissions(_ ids: [String]) {
-        omitted = app.navigationCoordinator.youtubeRecommendations.memory.suppressed()
-            .union(app.dataManager.watchedYouTubeIDs(among: Set(ids)))
+        omitted = app.navigationCoordinator.youtubeRecommendations.memory.excludedFromCurrentPage(
+            watched: app.dataManager.watchedYouTubeIDs(among: Set(ids)))
         picked.removeAll { omitted.contains($0.id.videoID) }
     }
 

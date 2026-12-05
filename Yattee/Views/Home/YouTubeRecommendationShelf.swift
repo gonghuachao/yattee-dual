@@ -68,7 +68,7 @@ final class YouTubeRecommendationStore {
     }
 
     func replace(with data: Data, fromSafari: Bool = false, feed: YouTubeHomeFeed? = nil) -> Bool {
-        var imported = YouTubeRecommendation.decode(data)
+        let imported = YouTubeRecommendation.decode(data)
         guard !imported.isEmpty else { return false }
         if fromSafari, self.fromSafari, awaitingSafariPage {
             awaitingSafariPage = false
@@ -87,7 +87,13 @@ final class YouTubeRecommendationStore {
                 revision += 1
                 return true
             }
-            imported = unseen + imported.filter { previous.contains($0.id) }
+            // Safari shares only the cards mounted at its current scroll position.
+            // Merge its new cards without losing the existing page or its unread tail.
+            let page = Array(unseen.prefix(YouTubeRecommendation.pageSize))
+            safariRemainder = Array(unseen.dropFirst(page.count)) + safariRemainder
+            append(page, prepend: true)
+            revealAfterImport = true
+            return true
         }
         pendingPlaybackPage = []
         playbackFeed = nil
@@ -102,23 +108,6 @@ final class YouTubeRecommendationStore {
         safariRemainder = fromSafari ? Array(imported.dropFirst(YouTubeRecommendation.pageSize)) : []
         persistRows()
         return true
-    }
-
-    func refresh(with data: Data, feed: YouTubeHomeFeed? = nil) -> Bool {
-        let incoming = YouTubeRecommendation.decode(data)
-        // A partially hydrated Home should never evict a fuller saved page.
-        guard !incoming.isEmpty, incoming.count >= min(rows.count, 12) else { return false }
-        if !fromSafari, incoming.count < rows.count,
-           rows.prefix(incoming.count).map(\.id) == incoming.map(\.id) {
-            // The fresh page has the same beginning. Keep previously loaded continuations.
-            rows.replaceSubrange(0..<incoming.count, with: incoming)
-            self.feed = feed
-            lastAppendCount = nil
-            revision += 1
-            persistRows()
-            return true
-        }
-        return replace(with: data, feed: feed)
     }
 
     func preparePlaybackPage(order: ([YouTubeRecommendation]) -> [YouTubeRecommendation], watched: (Set<String>) -> Set<String>, stillEligible: @MainActor () -> Bool) async {
@@ -138,15 +127,11 @@ final class YouTubeRecommendationStore {
             let next = pendingPlaybackPage
             self.playbackFeed = nil
             pendingPlaybackPage = []
-            useFreshPage(next, feed: playbackFeed)
+            feed = playbackFeed
+            append(next)
         } else if fromSafari, !safariRemainder.isEmpty {
-            requestSafariPage(prepend: true)
+            requestSafariPage()
         }
-    }
-
-    func useFreshPage(_ candidates: [YouTubeRecommendation], feed: YouTubeHomeFeed) {
-        self.feed = feed
-        append(candidates, prepend: true)
     }
 
     func continuationFeed() -> YouTubeHomeFeed {
@@ -154,6 +139,30 @@ final class YouTubeRecommendationStore {
         let newFeed = YouTubeHomeFeed()
         feed = newFeed
         return newFeed
+    }
+
+    /// Commit each WebKit batch while Home is visible, so opening a player or
+    /// losing the network cannot discard cards that already arrived.
+    func loadPage(prepend: Bool, watched: (Set<String>) -> Set<String>) async -> YouTubeHomeFeed.Page {
+        guard !fromSafari else { return .unavailable }
+        let source = continuationFeed()
+        var expectedRevision = revision
+        var insertion = prepend ? 0 : rows.endIndex
+        var added = 0
+        let excluded = Set(rows.map(\.id)).union(memory.suppressed())
+        let result = await source.nextPage(excluding: excluded, continueLoading: {
+            self.revision == expectedRevision && !self.fromSafari
+        }, watched: watched) { batch in
+            self.rows.insert(contentsOf: batch, at: insertion)
+            insertion += batch.count
+            added += batch.count
+            self.lastAppendCount = added
+            self.revision += 1
+            expectedRevision = self.revision
+            self.persistRows()
+        }
+        guard !Task.isCancelled, expectedRevision == revision, !fromSafari else { return .unavailable }
+        return result
     }
 
     func requestSafariPage(prepend: Bool = false) {
@@ -238,6 +247,7 @@ struct YouTubeRecommendationShelf: View {
                 HStack {
                     Text("home.youtube.recommendations").font(.headline)
                     Spacer()
+                    Text(verbatim: String(rows.count)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     if refreshing { ProgressView().controlSize(.small) }
                     if selecting {
                         Button(String(localized: "common.cancel")) { endSelection(in: store) }
@@ -295,6 +305,8 @@ struct YouTubeRecommendationShelf: View {
                     }.buttonStyle(.borderedProminent)
                     Text("home.youtube.safariSteps").font(.footnote).foregroundStyle(.secondary)
                     Button(String(localized: "home.youtube.connect")) { accountPage = true }
+                } else if rows.isEmpty {
+                    Text("home.youtube.allViewed").font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     LazyVGrid(columns: HomeRecommendationCard.columns, alignment: .leading, spacing: 18) {
                         ForEach(rows) { row in
@@ -354,8 +366,8 @@ struct YouTubeRecommendationShelf: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(pageRequest != nil || refreshing)
-                    if let pageMessage { Text(pageMessage).font(.footnote).foregroundStyle(.secondary) }
                 }
+                if let pageMessage { Text(pageMessage).font(.footnote).foregroundStyle(.secondary) }
                 if refreshFailed { Text("home.youtube.refreshFailed").font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(.horizontal).padding(.bottom)
@@ -368,36 +380,25 @@ struct YouTubeRecommendationShelf: View {
                 lastAttempt = .now
                 refreshing = true
                 defer { refreshing = false }
-                let revision = navigation.youtubeRecommendations.revision
-                let feed = YouTubeHomeFeed()
-                if !store.rows.isEmpty {
-                    let more = await feed.nextPage(excluding: Set(store.rows.map(\.id)).union(store.memory.suppressed()), watched: environment.dataManager.watchedYouTubeIDs(among:))
-                    guard !Task.isCancelled, revision == store.revision, !environment.settingsManager.incognitoModeEnabled else { return }
-                    refreshFailed = false
-                    switch more {
-                    case let .added(candidates):
-                        store.useFreshPage(candidates, feed: feed)
-                    case .duplicates:
-                        if manual { pageMessage = "home.youtube.noMore" }
-                    case .timedOut, .unavailable:
-                        refreshFailed = manual
-                    }
-                } else {
-                    let data = await feed.fetch(interactive: false, excluding: store.memory.suppressed(), watched: environment.dataManager.watchedYouTubeIDs(among:))
-                    guard !Task.isCancelled, revision == store.revision, !environment.settingsManager.incognitoModeEnabled else { return }
-                    let updated = data.map { store.refresh(with: $0, feed: feed) } ?? false
-                    refreshFailed = manual && !updated
+                let more = await store.loadPage(prepend: manual, watched: environment.dataManager.watchedYouTubeIDs(among:))
+                guard !Task.isCancelled, !environment.settingsManager.incognitoModeEnabled else { return }
+                refreshFailed = false
+                switch more {
+                case .added: break
+                case .duplicates: pageMessage = "home.youtube.noMore"
+                case .timedOut: pageMessage = "home.youtube.pageTimedOut"
+                case .unavailable: refreshFailed = true
                 }
             }
             .task(id: pageRequest) {
                 guard let request = pageRequest else { return }
-                let revision = store.revision
-                let more = await store.continuationFeed().nextPage(excluding: Set(store.rows.map(\.id)).union(store.memory.suppressed()), watched: environment.dataManager.watchedYouTubeIDs(among:))
+                lastAttempt = .now
+                let more = await store.loadPage(prepend: false, watched: environment.dataManager.watchedYouTubeIDs(among:))
                 guard !Task.isCancelled, pageRequest == request else { return }
                 pageRequest = nil
-                guard store.revision == revision, !environment.settingsManager.incognitoModeEnabled else { return }
+                guard !environment.settingsManager.incognitoModeEnabled else { return }
                 switch more {
-                case let .added(rows): store.append(rows)
+                case .added: break
                 case .duplicates: pageMessage = "home.youtube.duplicates"
                 case .timedOut: pageMessage = "home.youtube.pageTimedOut"
                 case .unavailable: pageMessage = "home.youtube.moreFailed"
@@ -412,7 +413,11 @@ struct YouTubeRecommendationShelf: View {
             .onDisappear { store.memory.flush() }
             .onChange(of: phase) { if phase != .active { store.memory.flush() } }
             .onChange(of: navigation.isPlayerExpanded) { _, expanded in
-                guard !expanded, !selecting, !editingList else { return }
+                if expanded {
+                    if rows.count <= YouTubeRecommendation.pageSize { lastAttempt = nil }
+                    return
+                }
+                guard !selecting, !editingList else { return }
                 store.revealPlaybackPage()
                 applyFilters(store, app: environment)
             }
@@ -451,7 +456,7 @@ struct YouTubeRecommendationShelf: View {
         }
     }
     private func applyFilters(_ store: YouTubeRecommendationStore, app: AppEnvironment) {
-        omitted = store.memory.suppressed().union(app.dataManager.watchedYouTubeIDs(among: Set(store.rows.map(\.id))))
+        omitted = store.memory.excludedFromCurrentPage(watched: app.dataManager.watchedYouTubeIDs(among: Set(store.rows.map(\.id))))
     }
 
     private func endSelection(in store: YouTubeRecommendationStore) {

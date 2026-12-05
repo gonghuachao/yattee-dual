@@ -297,6 +297,25 @@ test("Home collects pages of 150 across recycled grids and retains the last part
     }
 });
 
+test("mobile Home continues inside its own scrolling grid when the window cannot scroll", () => {
+    const links = [];
+    const grid = {scrollHeight: 4000, clientHeight: 680, scrollBy() { links.push(link("00000000002")); }};
+    function link(id) {
+        return {href: "/watch?v=" + id, innerText: "Video " + id, parentElement: grid,
+                getClientRects: () => [1], closest: () => null, getAttribute: () => null};
+    }
+    links.push(link("00000000001"));
+    const ctx = {
+        URL, location: new URL("https://m.youtube.com/"), pageSize: 150, scrollForward: true,
+        excludedIDs: ["00000000001"], window: {ytcfg: {get: () => true}, innerHeight: 800, scrollBy() {}},
+        getComputedStyle: () => ({overflowY: "auto"}),
+        document: {querySelectorAll: s => s === "a[href]" ? links : []}
+    };
+    const read = () => vm.runInNewContext(source("Yattee/Views/Home/SignedInRecommendations.js"), ctx);
+    read();
+    assert.deepEqual(JSON.parse(read().rows).map(v => v.id), ["00000000002"]);
+});
+
 test("pagination advances past a stale sentinel and keeps waiting for a slow continuation", () => {
     const scrolled = [];
     const marker = (name, bottom) => ({

@@ -118,7 +118,7 @@ struct SignedInHomeRefreshTests {
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = YouTubeRecommendationStore(defaults: defaults)
-        let feed = YouTubeHomeFeed()
+        let feed = store.continuationFeed()
         // Only two cards are initially in the DOM. The remaining cards replace them
         // when the background reader scrolls, as on a virtualized recommendation page.
         feed.web.loadHTMLString("""
@@ -137,78 +137,77 @@ struct SignedInHomeRefreshTests {
             show(0,2); window.addEventListener('scroll', () => show(2,150), {once:true});
             </script>
             """, baseURL: URL(string: "https://www.youtube.com/"))
-        let first = await feed.collect(interactive: false)
-        let data = try #require(first)
-        #expect(store.refresh(with: data))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while feed.web.url == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        _ = await store.loadPage(prepend: false, watched: { _ in [] })
         let saved = store.rows
         try #require(saved.count == 150)
-        let partial = try JSONEncoder().encode(Array(saved.prefix(2)))
-        for _ in 0..<3 {
-            #expect(!store.refresh(with: partial))
-            #expect(store.rows == saved)
-        }
-        #expect(YouTubeRecommendationStore(defaults: defaults).rows == saved)
-        let replacement = Array(saved.reversed())
-        #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
-        #expect(store.rows == replacement)
-
-        let next = (150..<300).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video \($0)") }
-        store.append(next)
-        #expect(store.refresh(with: try JSONEncoder().encode(replacement)))
-        #expect(YouTubeRecommendationStore(defaults: defaults).rows == replacement + next)
+        _ = try await feed.web.evaluateJavaScript("show(149,152)")
+        _ = await store.loadPage(prepend: false, watched: { _ in [] })
+        #expect(Array(store.rows.prefix(150)) == saved)
+        #expect(store.rows.count == 152)
+        #expect(YouTubeRecommendationStore(defaults: defaults).rows == store.rows)
     }
-    @Test func repeatedScrollingCollectsTwoFullPagesOf150AndAnAccuratePartialPage() async throws {
-        let feed = YouTubeHomeFeed()
+    @Test func playingBeforeThePageFinishesPreservesTheOtherMountedCardsAndResumes() async throws {
+        let suite = "StreamingHome." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = YouTubeRecommendationStore(defaults: defaults)
+        let feed = store.continuationFeed()
+        let url = try #require(URL(string: "https://m.youtube.com/"))
         feed.web.loadHTMLString("""
             <meta name="viewport" content="width=device-width">
-            <main style="position:absolute;top:0"></main><div style="height:20000px"></div><script>
-            window.ytcfg = { get: () => true };
-            const id = i => String(i).padStart(11, '0');
-            const oldGrid = Array.from({length:28}, (_, i) => ({videoRenderer:{
-                videoId:id(i), title:{simpleText:'Video '+i}
-            }}));
-            window.ytInitialData = {contents:{twoColumnBrowseResultsRenderer:{tabs:[
-                {tabRenderer:{selected:true,content:{richGridRenderer:{contents:oldGrid}}}}
-            ]}}};
-            function mount(start, end) {
-                const main = document.querySelector('main');
-                main.replaceChildren();
-                for (let i = start; i < Math.min(end, 304); i++) {
-                    const a = document.createElement('a');
-                    a.href = '/watch?v=' + id(i);
-                    a.textContent = 'Video '+i;
-                    main.appendChild(a);
-                }
+            <style>body{margin:0;overflow:hidden}main{height:300px;overflow-y:auto}a{display:block}</style>
+            <main><div style="height:3500px"><section></section></div></main><script>
+            window.ytcfg={get:()=>true};
+            function add(i) {
+                const a=document.createElement('a');
+                a.href='/watch?v='+String(i).padStart(11,'0');
+                a.textContent='Video '+i;
+                document.querySelector('section').appendChild(a);
             }
-            let screen = 0;
-            window.addEventListener('scroll', () => {
-                const step = Math.max(600, window.innerHeight);
-                const current = Math.round(window.scrollY / step);
-                if (current <= screen) return;
-                screen = current;
-                const start = 28 + (screen-1)*20;
-                if (start >= 304) return;
-                // A virtual grid can recycle the first rows of a continuation before
-                // the next native poll, e.g. as thumbnail heights settle on iPad.
-                mount(start-1, start+10);
-                setTimeout(() => mount(start+9, start+20), 40);
+            for(let i=0;i<4;i++) add(i);
+            document.querySelector('main').addEventListener('scroll', () => {
+                if(window.resume && !window.done) {
+                    window.done=true;
+                    for(let i=4;i<154;i++) add(i);
+                }
             });
             </script>
-            """, baseURL: URL(string: "https://www.youtube.com/"))
+            """, baseURL: url)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while feed.web.url == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let loading = Task { await store.loadPage(prepend: false, watched: { _ in [] }) }
+        defer { loading.cancel() }
+        while store.rows.count < 4 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let first = store.rows
+        try #require(first.count == 4)
+        for row in first { store.memory.glimpse(row.id) }
+        loading.cancel()
+        _ = await loading.value
+        store.memory.setHidden(first[1].id, true)
+        let reopened = YouTubeRecommendationStore(defaults: defaults)
+        let excluded = reopened.memory.excludedFromCurrentPage(watched: [first[0].id])
+        #expect(reopened.rows.filter { !excluded.contains($0.id) } == Array(first.suffix(2)))
 
-        let initialData = await feed.collect(interactive: false)
-        var rows = YouTubeRecommendation.decode(try #require(initialData))
-        try #require(rows.count == 150)
-        for size in [150, 4] {
-            let next = await feed.nextPage(excluding: Set(rows.map(\.id)))
-            guard case let .added(page) = next else { Issue.record("Expected another page"); return }
-            #expect(page.count == size)
-            rows += page
-        }
-        #expect(rows.map(\.id) == (0..<304).map { String(format: "%011d", $0) })
-        _ = try await feed.web.evaluateJavaScript("window.ytcfg.get = () => false; true")
-        let signedOut = await feed.nextPage(excluding: Set(rows.map(\.id)))
-        guard case .unavailable = signedOut else { Issue.record("Expected signed-out result"); return }
+        _ = try await feed.web.evaluateJavaScript("window.resume = true")
+        let next = await store.loadPage(prepend: false, watched: { _ in [] })
+        guard case let .added(additions) = next else { Issue.record("Expected a resumed page"); return }
+        #expect(additions.count == 150)
+        #expect(store.rows == first + additions)
+    }
+
+    @Test func sharingAShortSafariSnapshotKeepsTheEarlierFeed() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = YouTubeRecommendationStore(defaults: defaults)
+        let rows = (0..<155).map { YouTubeRecommendation(id: String(format: "%011d", $0), title: "Video") }
+        _ = store.replace(with: try JSONEncoder().encode(Array(rows.prefix(152))), fromSafari: true)
+        _ = store.replace(with: try JSONEncoder().encode(Array(rows.suffix(3))), fromSafari: true)
+        #expect(store.rows == Array(rows.suffix(3)) + rows.prefix(150))
+        store.requestSafariPage()
+        #expect(store.rows == Array(rows.suffix(3)) + rows.prefix(152))
     }
 
     @Test func slowMobileContinuationBelowOldMarkerStillLoads() async throws {

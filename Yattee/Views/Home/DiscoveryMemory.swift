@@ -50,6 +50,10 @@ final class DiscoveryMemory {
         let cutoff = now.addingTimeInterval(-7 * 86400)
         return saved.hidden.union(saved.seen.compactMap { $0.value >= cutoff ? $0.key : nil })
     }
+    /// A glimpse affects future batches, never the cards already on screen.
+    func excludedFromCurrentPage(watched: Set<String>) -> Set<String> {
+        saved.hidden.union(watched)
+    }
     var viewing: [Viewing] { Array(saved.views.values) }
 
     /// Reorder only the incoming page. Every fourth slot keeps YouTube's next

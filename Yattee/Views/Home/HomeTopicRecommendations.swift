@@ -136,7 +136,7 @@ struct HomeTopicRecommendations: View {
 
     private func updateExclusions() {
         let ids = Set(store.topics.flatMap { $0.results.map { $0.video.id.videoID } })
-        excluded = app.dataManager.watchedYouTubeIDs(among: ids).union(app.navigationCoordinator.youtubeRecommendations.memory.suppressed())
+        excluded = app.navigationCoordinator.youtubeRecommendations.memory.excludedFromCurrentPage(watched: app.dataManager.watchedYouTubeIDs(among: ids))
     }
 
     private func updateHomeState() {
