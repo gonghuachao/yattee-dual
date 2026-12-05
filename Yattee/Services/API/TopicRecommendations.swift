@@ -29,9 +29,9 @@ enum TopicRecommendations {
         let title: String
         let channel: String
         var excerpt: String?
-        var discovery = false
         let durationSeconds: Int
         let views: Int?
+        var discovery = false
     }
 
     struct Input: Encodable, Sendable {
@@ -74,6 +74,7 @@ enum TopicRecommendations {
         var videos: [String: Video] = [:]
         var candidates: [Candidate] = []
         var completedSearch = false
+        var sampleIndices = [Int]()
         for (index, query) in searches.enumerated() {
             try Task.checkCancellation()
             do {
@@ -93,6 +94,7 @@ enum TopicRecommendations {
                                                 durationSeconds: Int(max(0, min(video.duration, 10_000_000))),
                                                 views: video.viewCount, discovery: index >= 3))
                 }
+                if candidates.count > countBeforeSearch { sampleIndices.append(countBeforeSearch) }
             } catch {
                 try Task.checkCancellation()
                 // Another planned search may still supply a useful set.
@@ -104,7 +106,7 @@ enum TopicRecommendations {
 
         // Read one fuller description from each search angle, including both discovery angles.
         if let enrich {
-            for index in candidates.indices where index == 0 || candidates[index].discovery != candidates[index - 1].discovery || index % 9 == 0 {
+            for index in sampleIndices {
                 guard let video = videos[candidates[index].id] else { continue }
                 try Task.checkCancellation()
                 if let detail = await enrich(video), !detail.isEmpty { candidates[index].excerpt = String(detail.prefix(1100)) }
